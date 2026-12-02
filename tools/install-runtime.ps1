@@ -28,19 +28,23 @@ if (!(Test-Path -LiteralPath $archive)) {
 if ((Get-FileHash -LiteralPath $archive).Hash -ne $sha256) { throw "Runtime checksum mismatch: $archive" }
 
 $expanded = Join-Path $Cache "$id.$version-$PID"
-New-Item -ItemType Directory -Path $expanded, $Destination, (Join-Path $Destination 'licenses') -Force | Out-Null
-$files = [string[]]$items.Keys
-tar.exe -xf $archive -C $expanded @files
-if ($LASTEXITCODE -ne 0) { throw 'Could not extract the Windows ML runtime' }
-foreach ($entry in $items.GetEnumerator()) {
-    $source = Join-Path $expanded $entry.Key
-    $target = Join-Path $Destination $entry.Value
-    if (Test-Path -LiteralPath $target) {
-        if ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
-            throw "Another version already exists: $target"
+try {
+    New-Item -ItemType Directory -Path $expanded, $Destination, (Join-Path $Destination 'licenses') -Force | Out-Null
+    $files = [string[]]$items.Keys
+    tar.exe -xf $archive -C $expanded @files
+    if ($LASTEXITCODE -ne 0) { throw 'Could not extract the Windows ML runtime' }
+    foreach ($entry in $items.GetEnumerator()) {
+        $source = Join-Path $expanded $entry.Key
+        $target = Join-Path $Destination $entry.Value
+        if (Test-Path -LiteralPath $target) {
+            if ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
+                throw "Another version already exists: $target"
+            }
+        } else {
+            Copy-Item -LiteralPath $source -Destination $target
         }
-    } else {
-        Copy-Item -LiteralPath $source -Destination $target
     }
+} finally {
+    if (Test-Path -LiteralPath $expanded) { Remove-Item -LiteralPath $expanded -Recurse -Force }
 }
 Write-Output $Destination

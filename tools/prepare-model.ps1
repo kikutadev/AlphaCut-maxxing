@@ -10,18 +10,31 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $modelCache = Join-Path $root 'dist/model-sources'
-if (!$Output) { $Output = Join-Path $root "dist/model/ben3-$Size.onnx" }
+if (!$Output) {
+    if (Test-Path -LiteralPath (Join-Path $root 'ben3-cutout.exe') -PathType Leaf) {
+        # Running inside an extracted GitHub Release ZIP: keep the model next
+        # to the release layout instead of dist/.
+        $Output = Join-Path $root "model/ben3-$Size.onnx"
+    } else {
+        $Output = Join-Path $root "dist/model/ben3-$Size.onnx"
+    }
+}
 
 function Get-PinnedFile($Url, $File, $Sha256) {
     if (Test-Path -LiteralPath $File) {
         if ((Get-FileHash -LiteralPath $File).Hash -eq $Sha256) { return }
         throw "Checksum mismatch for $File"
     }
-    $partial = "$File.download"
-    curl.exe --fail --location --silent --show-error --retry 2 --output $partial $Url
-    if ($LASTEXITCODE -ne 0) { throw "Download failed: $Url" }
-    if ((Get-FileHash -LiteralPath $partial).Hash -ne $Sha256) { throw "Checksum mismatch for $Url" }
-    Move-Item -LiteralPath $partial -Destination $File
+    # Include the PID so concurrent downloads of the same file never collide.
+    $partial = "$File.download-$PID"
+    try {
+        curl.exe --fail --location --silent --show-error --retry 2 --output $partial $Url
+        if ($LASTEXITCODE -ne 0) { throw "Download failed: $Url" }
+        if ((Get-FileHash -LiteralPath $partial).Hash -ne $Sha256) { throw "Checksum mismatch for $Url" }
+        Move-Item -LiteralPath $partial -Destination $File
+    } finally {
+        if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial -Force }
+    }
 }
 
 if (Test-Path -LiteralPath $Output) { throw "Output already exists: $Output" }

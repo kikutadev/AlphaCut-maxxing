@@ -48,11 +48,20 @@ enum Command {
         /// Write an ONNX Runtime profiling trace using this output prefix.
         #[arg(long)]
         profile: Option<PathBuf>,
+        /// Run horizontal flip ensemble (2x inference) to refine tricky edges.
+        #[arg(long)]
+        flip_ensemble: bool,
     },
     /// Serve a local MCP tool over stdin and stdout.
     Mcp,
-    #[cfg(windows)]
-    /// Add or remove the per-user Explorer command.
+    /// Inspect model, ONNX Runtime, execution provider, and menu status.
+    Doctor {
+        /// Emit diagnostic report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    #[cfg(any(windows, target_os = "macos"))]
+    /// Add or remove the right-click menu integration.
     Menu {
         #[command(subcommand)]
         action: MenuAction,
@@ -68,22 +77,33 @@ enum Command {
     },
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[derive(Subcommand)]
 enum MenuAction {
+    /// Register the right-click integration for the current user.
     Install {
-        /// Defaults to ben3-cutout-desktop.exe beside this executable.
+        /// Defaults to the desktop executable beside this executable.
         #[arg(long)]
         desktop: Option<PathBuf>,
     },
+    /// Remove the right-click integration.
     Uninstall,
+    /// Report whether the right-click integration is installed.
+    Status,
 }
+
+#[cfg(any(windows, target_os = "macos"))]
+const DESKTOP_EXECUTABLE: &str = if cfg!(windows) {
+    "ben3-cutout-desktop.exe"
+} else {
+    "ben3-cutout-desktop"
+};
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let mut config = Config {
-        model: cli.engine.model,
-        runtime: cli.engine.ort,
+        model: cli.engine.model.filter(|p| !p.as_os_str().is_empty()),
+        runtime: cli.engine.ort.filter(|p| !p.as_os_str().is_empty()),
         backend: cli.engine.backend,
         adapter: cli.engine.adapter,
         threads: cli.engine.threads,
@@ -103,6 +123,7 @@ fn main() -> Result<()> {
             output,
             json,
             profile,
+            flip_ensemble,
         } => {
             ensure!(
                 output.is_none() || inputs.len() == 1,
@@ -113,24 +134,12 @@ fn main() -> Result<()> {
                 input,
                 output: output.clone(),
             });
-            run_jobs(config, jobs, json, false)
+            run_jobs(config, jobs, json, false, flip_ensemble)
         }
         Command::Mcp => mcp::serve(config),
-        #[cfg(windows)]
-        Command::Menu { action } => match action {
-            MenuAction::Install { desktop } => {
-                let desktop = desktop
-                    .unwrap_or(std::env::current_exe()?.with_file_name("ben3-cutout-desktop.exe"));
-                ben3_cutout::explorer::install(&desktop)?;
-                println!("Explorer menu installed for the current user.");
-                Ok(())
-            }
-            MenuAction::Uninstall => {
-                ben3_cutout::explorer::uninstall()?;
-                println!("Explorer menu removed.");
-                Ok(())
-            }
-        },
+        Command::Doctor { json } => doctor(config, json),
+        #[cfg(any(windows, target_os = "macos"))]
+        Command::Menu { action } => menu_action(action),
         Command::Flect {
             manifest,
             input,
@@ -150,9 +159,119 @@ fn main() -> Result<()> {
                 jobs.iter().all(|job| job.output.is_some()),
                 "Flect jobs require explicit output paths"
             );
-            run_jobs(config, jobs, true, true)
+            if jobs.is_empty() {
+                return Ok(());
+            }
+            run_jobs(config, jobs, true, true, false)
         }
     }
+}
+
+fn doctor(config: Config, json: bool) -> Result<()> {
+    let report = ben3_cutout::diagnose(&config);
+    if json {
+        let mut value = serde_json::to_value(&report)?;
+        let object = value
+            .as_object_mut()
+            .context("Doctor report must serialize to a JSON object")?;
+        object.insert(
+            "menu_installed".to_owned(),
+            ben3_cutout::menu::is_installed().into(),
+        );
+        object.insert(
+            "menu_name".to_owned(),
+            ben3_cutout::menu::platform_menu_name().into(),
+        );
+        println!("{value}");
+        return Ok(());
+    }
+    println!("Version: {}", report.version);
+    println!("OS/Arch: {}/{}", report.os, report.arch);
+    println!(
+        "Model: {} ({})",
+        report.model_path.display(),
+        if report.model_exists {
+            "found"
+        } else {
+            "missing"
+        }
+    );
+    println!(
+        "Runtime: {} ({})",
+        report.runtime_path.display(),
+        if report.runtime_exists {
+            "found"
+        } else {
+            "missing"
+        }
+    );
+    println!(
+        "Requested backend: {}",
+        match report.requested_backend {
+            Backend::Auto => "auto",
+            Backend::Cpu => "cpu",
+            Backend::Gpu => "gpu",
+        }
+    );
+    println!(
+        "Active device: {}",
+        match report.active_device {
+            Some(device) => device.label(),
+            None => "not loaded",
+        }
+    );
+    println!(
+        "Context menu: {} ({})",
+        ben3_cutout::menu::platform_menu_name(),
+        if ben3_cutout::menu::is_installed() {
+            "installed"
+        } else {
+            "not installed"
+        }
+    );
+    if let Some(message) = &report.gpu_fallback {
+        println!("Fallback: {message}");
+    }
+    if let Some(message) = &report.error {
+        println!("Error: {message}");
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn menu_action(action: MenuAction) -> Result<()> {
+    match action {
+        MenuAction::Install { desktop } => {
+            let exe = std::env::current_exe()?;
+            // Resolve symlinks so a symlinked CLI binary still finds its sibling
+            // desktop executable, then drop any `\\?\` verbatim prefix.
+            let exe =
+                ben3_cutout::strip_windows_verbatim(std::fs::canonicalize(&exe).unwrap_or(exe));
+            let desktop = desktop.unwrap_or_else(|| exe.with_file_name(DESKTOP_EXECUTABLE));
+            ben3_cutout::menu::install(&desktop)?;
+            println!(
+                "{} installed for the current user. {}",
+                ben3_cutout::menu::platform_menu_name(),
+                ben3_cutout::menu::install_hint()
+            );
+        }
+        MenuAction::Uninstall => {
+            ben3_cutout::menu::uninstall()?;
+            println!("{} removed.", ben3_cutout::menu::platform_menu_name());
+        }
+        MenuAction::Status => {
+            println!(
+                "{}: {}",
+                ben3_cutout::menu::platform_menu_name(),
+                if ben3_cutout::menu::is_installed() {
+                    "installed"
+                } else {
+                    "not installed"
+                }
+            );
+        }
+    }
+    Ok(())
 }
 
 fn run_jobs(
@@ -160,21 +279,40 @@ fn run_jobs(
     jobs: impl IntoIterator<Item = Job>,
     json_lines: bool,
     flect: bool,
+    flip_ensemble: bool,
 ) -> Result<()> {
     let mut engine = Engine::open(config)?;
     let mut failed = 0;
     let mut stdout = io::stdout().lock();
     for job in jobs {
-        match engine.cut(&job) {
+        match engine.cut_with_options(&job, flip_ensemble) {
             Ok(cutout) if json_lines => {
                 if flect {
                     writeln!(
                         stdout,
                         "{}",
-                        json!({"input": job.input, "output": cutout.output, "ok": true})
+                        json!({
+                            "input": job.input.to_string_lossy(),
+                            "output": cutout.output.to_string_lossy(),
+                            "ok": true
+                        })
                     )?;
                 } else {
-                    writeln!(stdout, "{}", json!({"ok": true, "result": cutout}))?;
+                    let result = serde_json::to_value(&cutout).unwrap_or_else(|_| {
+                        let mut value = json!({
+                            "input": job.input.to_string_lossy(),
+                            "output": cutout.output.to_string_lossy(),
+                            "width": &cutout.width,
+                            "height": &cutout.height,
+                            "device": &cutout.device,
+                            "elapsed_ms": &cutout.elapsed_ms,
+                        });
+                        if let Some(fallback) = &cutout.fallback {
+                            value["fallback"] = fallback.as_str().into();
+                        }
+                        value
+                    });
+                    writeln!(stdout, "{}", json!({"ok": true, "result": result}))?;
                 }
             }
             Ok(cutout) => {
@@ -183,9 +321,10 @@ fn run_jobs(
                 }
                 writeln!(
                     stdout,
-                    "{}  [{}]",
+                    "{}  [{} · {} ms]",
                     cutout.output.display(),
-                    cutout.device.label()
+                    cutout.device.label(),
+                    cutout.elapsed_ms
                 )?;
             }
             Err(error) => {
@@ -194,7 +333,11 @@ fn run_jobs(
                     writeln!(
                         stdout,
                         "{}",
-                        json!({"input": job.input, "ok": false, "error": format!("{error:#}")})
+                        json!({
+                            "input": job.input.to_string_lossy(),
+                            "ok": false,
+                            "error": format!("{error:#}")
+                        })
                     )?;
                 } else {
                     eprintln!("{}: {error:#}", job.input.display());

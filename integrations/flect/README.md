@@ -10,6 +10,12 @@ git apply 'C:\path\to\ben3-cutout\integrations\flect\ben3-backend.patch'
 $env:FLECT_BEN3_EXE = 'C:\Apps\BEN3 Cutout\ben3-cutout.exe'
 ```
 
-Build Flect using its project instructions, then run the patched version with this environment variable available to the process. Configure Flect's AI background removal mode. Choose its AI-only mode to surface BEN3 errors. Flect's own chroma-key mode remains available through its UI.
+The `$env:FLECT_BEN3_EXE` assignment above only applies to the current PowerShell session, so it reaches Flect only when Flect is started from that same session. To make the variable visible to every process, including Flect launched from Windows Explorer, set it once at the user scope:
+
+```powershell
+[Environment]::SetEnvironmentVariable('FLECT_BEN3_EXE', 'C:\Apps\BEN3 Cutout\ben3-cutout.exe', 'User')
+```
+
+A user-scoped variable is picked up only by processes started after it is set, so restart Explorer or sign out and back in afterwards. Build Flect using its project instructions, then run the patched version with this environment variable available to the process. Configure Flect's AI background removal mode. Choose its AI-only mode to surface BEN3 errors. Flect's own chroma-key mode remains available through its UI.
 
 The integration patch carries Flect's [Apache 2.0 license](../../licenses/Flect-Apache-2.0.txt). BEN3 Cutout's standalone Explorer menu is included in the desktop app and works without Flect installed.

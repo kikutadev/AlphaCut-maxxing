@@ -5,7 +5,8 @@ use std::{
 };
 
 use ben3_cutout::{
-    Backend, Config, Cutout, Engine, Job, SUPPORTED_EXTENSIONS, explorer, load_image,
+    Backend, Config, Cutout, Engine, Job, SUPPORTED_EXTENSIONS, load_image, menu,
+    settings::{self, AppSettings, CompareMode, PreviewBackground},
 };
 use eframe::egui::{self, Align, Color32, RichText, Sense, TextureHandle, Vec2};
 
@@ -17,9 +18,31 @@ const MUTED: Color32 = Color32::from_rgb(169, 166, 190);
 const ACCENT: Color32 = Color32::from_rgb(210, 192, 255);
 const ERROR: Color32 = Color32::from_rgb(255, 159, 163);
 
+/// One more than the 64-image batch limit, so a folder holding more images still
+/// triggers the "up to 64 images" notice instead of silently truncating the list.
+const DROP_LIMIT: usize = 65;
+
+/// How many directory levels below a dropped folder are searched for images.
+const DROP_DEPTH: usize = 3;
+
+/// Geometry and palette of the generated 64x64 window icon, matching the empty-state
+/// mark: a dark-purple rounded tile with a lavender border and a 3x3 checkerboard.
+const ICON_SIZE: usize = 64;
+const ICON_CENTER: f32 = 32.0;
+const ICON_TILE_HALF: f32 = 28.0;
+const ICON_TILE_RADIUS: f32 = 13.0;
+const ICON_BORDER_WIDTH: f32 = 2.0;
+const ICON_EMBLEM_MIN: f32 = 20.0;
+const ICON_EMBLEM_CELL: f32 = 8.0;
+const ICON_EMBLEM_CELLS: usize = 3;
+const ICON_PURPLE: [u8; 3] = [57, 48, 78];
+const ICON_LAVENDER: [u8; 3] = [210, 192, 255];
+
 struct Batch {
     config: Config,
-    files: Vec<PathBuf>,
+    /// `(row index, file)` pairs so a retry batch can target a single row.
+    items: Vec<(usize, PathBuf)>,
+    flip_ensemble: bool,
 }
 
 enum Event {
@@ -40,8 +63,10 @@ enum Status {
     Running,
     Saved {
         cutout: Cutout,
-        original: Option<TextureHandle>,
-        transparent: Option<TextureHandle>,
+        /// Thumbnails kept as CPU images; GPU textures are uploaded lazily for the
+        /// selected row only, see [`Studio::active_textures`].
+        original: Option<egui::ColorImage>,
+        transparent: Option<egui::ColorImage>,
     },
     Failed(String),
 }
@@ -53,8 +78,14 @@ struct ImageRow {
 
 struct Studio {
     config: Config,
+    prefs: AppSettings,
+    menu_installed: bool,
+    split: f32,
     rows: Vec<ImageRow>,
     selected: usize,
+    /// GPU textures for the row shown in the preview pane, uploaded lazily so idle
+    /// batch rows keep their thumbnails in system memory instead of VRAM.
+    active_textures: Option<(usize, Option<TextureHandle>, Option<TextureHandle>)>,
     busy: bool,
     settings: bool,
     notice: Option<(String, Color32)>,
@@ -73,7 +104,8 @@ pub fn run() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1024.0, 720.0])
             .with_min_inner_size([660.0, 510.0])
-            .with_drag_and_drop(true),
+            .with_drag_and_drop(true)
+            .with_icon(std::sync::Arc::new(app_icon())),
         ..Default::default()
     };
     eframe::run_native(
@@ -86,10 +118,19 @@ pub fn run() -> eframe::Result {
             let (updates, events) = mpsc::channel();
             let worker_context = ctx.clone();
             thread::spawn(move || process_batches(requests, updates, worker_context));
+            let prefs = settings::load();
             let mut app = Studio {
-                config: Config::default(),
+                config: Config {
+                    backend: prefs.backend,
+                    model: prefs.model.clone(),
+                    ..Config::default()
+                },
+                prefs,
+                menu_installed: menu::is_installed(),
+                split: 0.5,
                 rows: Vec::new(),
                 selected: 0,
+                active_textures: None,
                 busy: false,
                 settings: false,
                 notice: None,
@@ -119,10 +160,13 @@ impl Studio {
             })
             .collect();
         self.selected = 0;
+        self.active_textures = None;
         self.notice = None;
+        let items = (0..files.len()).zip(files).collect();
         let batch = Batch {
             config: self.config.clone(),
-            files,
+            items,
+            flip_ensemble: self.prefs.flip_ensemble,
         };
         self.busy = self.worker.send(batch).is_ok();
         if !self.busy {
@@ -133,25 +177,74 @@ impl Studio {
         }
     }
 
-    fn drain_events(&mut self, ctx: &egui::Context) {
-        while let Ok(event) = self.events.try_recv() {
-            match event {
-                Event::Started(index) => self.rows[index].status = Status::Running,
-                Event::Finished(index, completed) => {
-                    let original = completed.original.map(|image| {
-                        ctx.load_texture("original", image, egui::TextureOptions::LINEAR)
-                    });
-                    let transparent = completed.transparent.map(|image| {
-                        ctx.load_texture("cutout", image, egui::TextureOptions::LINEAR)
-                    });
-                    self.rows[index].status = Status::Saved {
-                        cutout: completed.cutout,
-                        original,
-                        transparent,
-                    };
+    /// Re-runs one failed row without touching any other row: the row goes back to
+    /// [`Status::Queued`], its preview textures are dropped, and a single-item batch
+    /// is sent so the worker only redoes that image.
+    fn retry_row(&mut self, index: usize) {
+        if self.busy || index >= self.rows.len() {
+            return;
+        }
+        let file = self.rows[index].file.clone();
+        self.rows[index].status = Status::Queued;
+        if self
+            .active_textures
+            .as_ref()
+            .is_some_and(|(held, _, _)| *held == index)
+        {
+            self.active_textures = None;
+        }
+        let batch = Batch {
+            config: self.config.clone(),
+            items: vec![(index, file)],
+            flip_ensemble: self.prefs.flip_ensemble,
+        };
+        self.busy = self.worker.send(batch).is_ok();
+        if !self.busy {
+            self.notice = Some((
+                "The inference worker stopped. Restart BEN3 Cutout.".to_owned(),
+                ERROR,
+            ));
+        }
+    }
+
+    /// Applies worker events. If the worker channel is gone — the thread panicked or
+    /// stopped — every still-pending row is failed instead of hanging forever.
+    fn drain_events(&mut self) {
+        loop {
+            match self.events.try_recv() {
+                Ok(event) => match event {
+                    Event::Started(index) => {
+                        if let Some(row) = self.rows.get_mut(index) {
+                            row.status = Status::Running;
+                        }
+                    }
+                    Event::Finished(index, completed) => {
+                        if let Some(row) = self.rows.get_mut(index) {
+                            row.status = Status::Saved {
+                                cutout: completed.cutout,
+                                original: completed.original,
+                                transparent: completed.transparent,
+                            };
+                        }
+                    }
+                    Event::Failed(index, error) => {
+                        if let Some(row) = self.rows.get_mut(index) {
+                            row.status = Status::Failed(error);
+                        }
+                    }
+                    Event::Done => self.busy = false,
+                },
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    for row in &mut self.rows {
+                        if matches!(row.status, Status::Queued | Status::Running) {
+                            row.status =
+                                Status::Failed("Inference worker stopped unexpectedly.".to_owned());
+                        }
+                    }
+                    self.busy = false;
+                    break;
                 }
-                Event::Failed(index, error) => self.rows[index].status = Status::Failed(error),
-                Event::Done => self.busy = false,
             }
         }
     }
@@ -165,6 +258,16 @@ impl Studio {
         }
     }
 
+    /// Persists the current preferences, keeps the engine config in sync, and shows a
+    /// visible error instead of silently dropping the change when the save fails.
+    fn save_prefs(&mut self) {
+        self.config.backend = self.prefs.backend;
+        self.config.model = self.prefs.model.clone();
+        if let Err(error) = settings::save(&self.prefs) {
+            self.notice = Some((format!("Failed to save settings: {error:#}"), ERROR));
+        }
+    }
+
     fn settings(&mut self, ui: &mut egui::Ui) {
         card().show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -175,10 +278,25 @@ impl Studio {
                     (Backend::Gpu, "GPU"),
                 ] {
                     ui.add_enabled_ui(!self.busy, |ui| {
-                        ui.selectable_value(&mut self.config.backend, backend, name);
+                        if ui
+                            .selectable_value(&mut self.prefs.backend, backend, name)
+                            .clicked()
+                        {
+                            self.save_prefs();
+                        }
                     });
                 }
             });
+            ui.add_space(8.0);
+            if ui
+                .checkbox(
+                    &mut self.prefs.flip_ensemble,
+                    "High-precision edges (2x flip ensemble)",
+                )
+                .changed()
+            {
+                self.save_prefs();
+            }
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 if ui
@@ -188,7 +306,16 @@ impl Studio {
                         .add_filter("BEN3 ONNX", &["onnx"])
                         .pick_file()
                 {
-                    self.config.model = Some(path);
+                    self.prefs.model = Some(path);
+                    self.save_prefs();
+                }
+                if self.prefs.model.is_some()
+                    && ui
+                        .add_enabled(!self.busy, egui::Button::new("Reset default"))
+                        .clicked()
+                {
+                    self.prefs.model = None;
+                    self.save_prefs();
                 }
                 let name = self
                     .config
@@ -202,27 +329,64 @@ impl Studio {
                 ui.label(RichText::new(name).color(MUTED));
             });
             ui.add_space(8.0);
+            ui.separator();
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Add Explorer menu").clicked() {
-                    let result = std::env::current_exe()
-                        .map_err(anyhow::Error::from)
-                        .and_then(|exe| explorer::install(&exe));
-                    self.notice = Some(match result {
-                        Ok(()) => (
-                            "Explorer menu added. In Windows 11, open Show more options."
-                                .to_owned(),
-                            ACCENT,
-                        ),
-                        Err(error) => (format!("{error:#}"), ERROR),
-                    });
-                }
-                if ui.button("Remove Explorer menu").clicked() {
-                    self.notice = Some(match explorer::uninstall() {
-                        Ok(()) => ("Explorer menu removed.".to_owned(), ACCENT),
-                        Err(error) => (format!("{error:#}"), ERROR),
-                    });
-                }
+                ui.strong(menu::platform_menu_name());
+                ui.label(
+                    RichText::new(if self.menu_installed {
+                        "Installed"
+                    } else {
+                        "Not installed"
+                    })
+                    .color(if self.menu_installed { ACCENT } else { MUTED }),
+                );
             });
+
+            #[cfg(any(windows, target_os = "macos"))]
+            {
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button(format!("Add {}…", menu::platform_menu_name()))
+                        .clicked()
+                    {
+                        let result = std::env::current_exe()
+                            .map_err(anyhow::Error::from)
+                            .and_then(|exe| {
+                                let exe = ben3_cutout::strip_windows_verbatim(
+                                    std::fs::canonicalize(&exe).unwrap_or(exe),
+                                );
+                                #[cfg(target_os = "macos")]
+                                anyhow::ensure!(
+                                    !exe.to_string_lossy().contains("/AppTranslocation/"),
+                                    "Move BEN3 Cutout.app to Applications before adding the Quick Action."
+                                );
+                                menu::install(&exe)
+                            });
+                        self.menu_installed = menu::is_installed();
+                        self.notice = Some(match result {
+                            Ok(()) => (format!("{} added.", menu::platform_menu_name()), ACCENT),
+                            Err(error) => (format!("{error:#}"), ERROR),
+                        });
+                    }
+                    if ui
+                        .button(format!("Remove {}…", menu::platform_menu_name()))
+                        .clicked()
+                    {
+                        let result = menu::uninstall();
+                        self.menu_installed = menu::is_installed();
+                        self.notice = Some(match result {
+                            Ok(()) => (format!("{} removed.", menu::platform_menu_name()), ACCENT),
+                            Err(error) => (format!("{error:#}"), ERROR),
+                        });
+                    }
+                });
+                ui.label(RichText::new(menu::install_hint()).color(MUTED).size(12.0));
+            }
+
+            #[cfg(not(any(windows, target_os = "macos")))]
+            {
+                ui.label(RichText::new(menu::install_hint()).color(MUTED).size(12.0));
+            }
         });
     }
 
@@ -276,7 +440,7 @@ impl Studio {
             });
     }
 
-    fn results(&mut self, ui: &mut egui::Ui) {
+    fn results(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let (complete, failed) = self
             .rows
             .iter()
@@ -322,42 +486,134 @@ impl Studio {
                 });
             ui.add_space(8.0);
         }
+        // Upload GPU textures for the selected row only, and only once per selection,
+        // so the other rows keep their thumbnails in system memory instead of VRAM.
+        let selected = self.selected;
+        let (original, transparent) = match &self.rows[selected].status {
+            Status::Saved {
+                original,
+                transparent,
+                ..
+            } => {
+                if self
+                    .active_textures
+                    .as_ref()
+                    .is_none_or(|(index, _, _)| *index != selected)
+                {
+                    self.active_textures = Some((
+                        selected,
+                        original.as_ref().map(|image| {
+                            ctx.load_texture(
+                                "original",
+                                image.clone(),
+                                egui::TextureOptions::LINEAR,
+                            )
+                        }),
+                        transparent.as_ref().map(|image| {
+                            ctx.load_texture("cutout", image.clone(), egui::TextureOptions::LINEAR)
+                        }),
+                    ));
+                }
+                match self.active_textures.as_ref() {
+                    Some((_, original, transparent)) => (original.as_ref(), transparent.as_ref()),
+                    None => (None, None),
+                }
+            }
+            _ => {
+                self.active_textures = None;
+                (None, None)
+            }
+        };
         let row = &self.rows[self.selected];
         ui.label(RichText::new(filename(&row.file)).color(MUTED));
         ui.add_space(6.0);
+        let mut save_settings = false;
         match &row.status {
-            Status::Saved {
-                cutout,
-                original,
-                transparent,
-            } => {
-                let preview_height = (ui.available_height() - 132.0).clamp(180.0, 480.0);
-                ui.columns(2, |columns| {
-                    preview(
-                        &mut columns[0],
-                        "Original",
-                        original.as_ref(),
-                        preview_height,
-                    );
-                    preview(
-                        &mut columns[1],
-                        "Transparent PNG",
-                        transparent.as_ref(),
-                        preview_height,
-                    );
-                });
-                ui.add_space(12.0);
+            Status::Saved { cutout, .. } => {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(format!("{} × {}", cutout.width, cutout.height));
-                    ui.label(RichText::new(cutout.device.label()).color(ACCENT));
-                    if ui.button("Open output folder").clicked() {
-                        let folder = cutout.output.parent().unwrap_or(Path::new("."));
-                        if let Err(error) = std::process::Command::new("explorer.exe")
-                            .arg(folder)
-                            .spawn()
+                    ui.label(
+                        RichText::new(format!(
+                            "{} · {} ms",
+                            cutout.device.label(),
+                            cutout.elapsed_ms
+                        ))
+                        .color(ACCENT),
+                    );
+                });
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Compare").color(MUTED));
+                    for (mode, name) in [
+                        (CompareMode::SideBySide, "Side-by-side"),
+                        (CompareMode::SplitSlider, "Split slider"),
+                    ] {
+                        if ui
+                            .selectable_value(&mut self.prefs.compare_mode, mode, name)
+                            .clicked()
                         {
-                            self.notice = Some((error.to_string(), ERROR));
+                            save_settings = true;
                         }
+                    }
+                    ui.separator();
+                    ui.label(RichText::new("Backdrop").color(MUTED));
+                    for (backdrop, name) in [
+                        (PreviewBackground::Checkerboard, "Checker"),
+                        (PreviewBackground::Dark, "Dark"),
+                        (PreviewBackground::Light, "Light"),
+                        (PreviewBackground::Green, "Green"),
+                    ] {
+                        if ui
+                            .selectable_value(&mut self.prefs.preview_bg, backdrop, name)
+                            .clicked()
+                        {
+                            save_settings = true;
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+                let original_bg = if self.prefs.preview_bg == PreviewBackground::Dark {
+                    PreviewBackground::Dark
+                } else {
+                    PreviewBackground::Checkerboard
+                };
+                let preview_height = (ui.available_height() - 156.0).clamp(140.0, 440.0);
+                match self.prefs.compare_mode {
+                    CompareMode::SideBySide => {
+                        ui.columns(2, |columns| {
+                            preview(
+                                &mut columns[0],
+                                "Original",
+                                original,
+                                original_bg,
+                                preview_height,
+                            );
+                            preview(
+                                &mut columns[1],
+                                "Transparent PNG",
+                                transparent,
+                                self.prefs.preview_bg,
+                                preview_height,
+                            );
+                        });
+                    }
+                    CompareMode::SplitSlider => {
+                        split_preview(
+                            ui,
+                            &mut self.split,
+                            self.prefs.preview_bg,
+                            original,
+                            transparent,
+                            preview_height,
+                        );
+                    }
+                }
+                ui.add_space(12.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Open output folder").clicked()
+                        && let Err(error) = reveal_output(&cutout.output)
+                    {
+                        self.notice = Some((format!("{error:#}"), ERROR));
                     }
                     if ui.button("Copy output path").clicked() {
                         ui.ctx().copy_text(cutout.output.display().to_string());
@@ -382,18 +638,21 @@ impl Studio {
             Status::Failed(error) => {
                 ui.colored_label(ERROR, error);
                 if !self.busy && ui.button("Retry").clicked() {
-                    self.submit(vec![row.file.clone()]);
+                    self.retry_row(self.selected);
                 }
             }
+        }
+        if save_settings {
+            self.save_prefs();
         }
     }
 }
 
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.drain_events(ctx);
+        self.drain_events();
         let (dropped, dragging) = ctx.input(|input| {
-            let dropped = input
+            let dropped: Vec<PathBuf> = input
                 .raw
                 .dropped_files
                 .iter()
@@ -401,9 +660,20 @@ impl eframe::App for Studio {
                 .collect();
             (dropped, !input.raw.hovered_files.is_empty())
         });
-        self.submit(dropped);
+        if !dropped.is_empty() {
+            if self.busy {
+                self.notice = Some(("Wait for the current batch to finish.".to_owned(), MUTED));
+            } else {
+                let expanded = collect_dropped_images(&dropped);
+                if expanded.is_empty() {
+                    self.notice = Some(("No supported images found.".to_owned(), MUTED));
+                } else {
+                    self.submit(expanded);
+                }
+            }
+        }
         if !self.busy
-            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::O))
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::O))
         {
             self.choose_files();
         }
@@ -432,10 +702,10 @@ impl eframe::App for Studio {
                         }
                         if self.rows.is_empty() {
                             let height =
-                                workspace_height - if self.settings { 190.0 } else { 48.0 };
+                                workspace_height - if self.settings { 300.0 } else { 48.0 };
                             self.empty(ui, dragging, height.max(250.0));
                         } else {
-                            self.results(ui);
+                            self.results(ui, ctx);
                         }
                     });
             });
@@ -451,7 +721,7 @@ fn process_batches(requests: Receiver<Batch>, updates: Sender<Event>, ctx: egui:
     let mut warm: Option<(Config, Engine)> = None;
     for batch in requests {
         let mut load_error = None;
-        for (index, input) in batch.files.into_iter().enumerate() {
+        for (index, input) in batch.items {
             if !send(Event::Started(index)) {
                 return;
             }
@@ -471,7 +741,7 @@ fn process_batches(requests: Receiver<Batch>, updates: Sender<Event>, ctx: egui:
                     input,
                     output: None,
                 };
-                match engine.cut(&job) {
+                match engine.cut_with_options(&job, batch.flip_ensemble) {
                     Ok(cutout) => {
                         let original = thumbnail(&cutout.input);
                         let transparent = thumbnail(&cutout.output);
@@ -500,7 +770,7 @@ fn process_batches(requests: Receiver<Batch>, updates: Sender<Event>, ctx: egui:
 }
 
 fn thumbnail(path: &Path) -> Option<egui::ColorImage> {
-    let image = load_image(path).ok()?.thumbnail(480, 480).into_rgba8();
+    let image = load_image(path).ok()?.thumbnail(960, 960).into_rgba8();
     Some(egui::ColorImage::from_rgba_unmultiplied(
         [image.width() as usize, image.height() as usize],
         image.as_raw(),
@@ -511,6 +781,215 @@ fn filename(path: &Path) -> &str {
     path.file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("Image")
+}
+
+/// Expands dropped paths into image files. Dropped folders are walked recursively up
+/// to [`DROP_DEPTH`] levels, keeping supported images whose name is not a previous
+/// `_cutout` output, while files dropped directly are all kept. Collection stops at
+/// [`DROP_LIMIT`] entries so the caller can still report the batch limit for larger
+/// folders.
+fn collect_dropped_images(dropped: &[PathBuf]) -> Vec<PathBuf> {
+    let mut collected = Vec::new();
+    for path in dropped {
+        if path.is_dir() {
+            walk_images(path, 0, &mut collected);
+        } else {
+            collected.push(path.clone());
+        }
+        if collected.len() >= DROP_LIMIT {
+            break;
+        }
+    }
+    collected
+}
+
+/// Recursively collects supported images below `directory`, sorted by path. Directory
+/// symlinks are not followed, so a cyclic link tree cannot recurse or duplicate
+/// entries forever.
+fn walk_images(directory: &Path, depth: usize, collected: &mut Vec<PathBuf>) {
+    if depth > DROP_DEPTH || collected.len() >= DROP_LIMIT {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    let mut entries: Vec<std::fs::DirEntry> = entries.filter_map(|entry| entry.ok()).collect();
+    entries.sort_by_key(|entry| entry.path());
+    for entry in entries {
+        let path = entry.path();
+        if path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+            walk_images(&path, depth + 1, collected);
+        } else if is_supported_image(&path) {
+            collected.push(path);
+        }
+        if collected.len() >= DROP_LIMIT {
+            return;
+        }
+    }
+}
+
+/// Whether `path` is an image the engine accepts that is not a cutout this app
+/// previously generated.
+fn is_supported_image(path: &Path) -> bool {
+    let Some(extension) = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+    else {
+        return false;
+    };
+    if !SUPPORTED_EXTENSIONS.contains(&extension.as_str()) {
+        return false;
+    }
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    !is_generated_cutout_stem(&stem)
+}
+
+/// Whether a file stem names a cutout this app previously generated: `name_cutout`,
+/// or a duplicate download of one such as `name_cutout (2)` with ASCII digits between
+/// the parentheses. Anything else — including stems that merely contain "cutout",
+/// like `hero_cutout_ref` — is kept as an input image.
+fn is_generated_cutout_stem(stem: &str) -> bool {
+    if stem.ends_with("_cutout") {
+        return true;
+    }
+    if !stem.ends_with(')') {
+        return false;
+    }
+    let Some(open) = stem.rfind(" (") else {
+        return false;
+    };
+    if !stem[..open].ends_with("_cutout") {
+        return false;
+    }
+    let digits = &stem[open + 2..stem.len() - 1];
+    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Generates the 64x64 RGBA window icon: a dark-purple rounded tile with a crisp
+/// lavender border and the 3x3 cutout checkerboard emblem from the empty state.
+fn app_icon() -> egui::IconData {
+    let mut rgba = vec![0_u8; ICON_SIZE * ICON_SIZE * 4];
+    for (index, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let px = (index % ICON_SIZE) as f32 + 0.5;
+        let py = (index / ICON_SIZE) as f32 + 0.5;
+        let tile = rounded_square_distance(
+            px,
+            py,
+            ICON_CENTER,
+            ICON_CENTER,
+            ICON_TILE_HALF,
+            ICON_TILE_RADIUS,
+        );
+        let coverage = (0.5 - tile).clamp(0.0, 1.0);
+        if coverage <= 0.0 {
+            // Outside the tile: keep the tile color in the transparent pixels so the
+            // icon does not fringe when the system scales it down.
+            pixel[..3].copy_from_slice(&ICON_PURPLE);
+            pixel[3] = 0;
+            continue;
+        }
+        let fill = (0.5 - tile - ICON_BORDER_WIDTH).clamp(0.0, 1.0);
+        let color = lerp_color(ICON_LAVENDER, emblem_color(px, py), fill);
+        pixel[..3].copy_from_slice(&color);
+        pixel[3] = (coverage * 255.0).round() as u8;
+    }
+    egui::IconData {
+        width: ICON_SIZE as u32,
+        height: ICON_SIZE as u32,
+        rgba,
+    }
+}
+
+/// Emblem checkerboard color for a pixel: lavender on the filled cells of the 3x3
+/// grid, tile purple everywhere else.
+fn emblem_color(px: f32, py: f32) -> [u8; 3] {
+    let emblem_max = ICON_EMBLEM_MIN + ICON_EMBLEM_CELLS as f32 * ICON_EMBLEM_CELL;
+    let in_emblem =
+        (ICON_EMBLEM_MIN..emblem_max).contains(&px) && (ICON_EMBLEM_MIN..emblem_max).contains(&py);
+    if !in_emblem {
+        return ICON_PURPLE;
+    }
+    let cell_x = ((px - ICON_EMBLEM_MIN) / ICON_EMBLEM_CELL) as usize;
+    let cell_y = ((py - ICON_EMBLEM_MIN) / ICON_EMBLEM_CELL) as usize;
+    if (cell_x + cell_y).is_multiple_of(2) {
+        ICON_LAVENDER
+    } else {
+        ICON_PURPLE
+    }
+}
+
+/// Linearly interpolates between two RGB colors; `t = 1.0` returns `to`.
+fn lerp_color(from: [u8; 3], to: [u8; 3], t: f32) -> [u8; 3] {
+    let channel = |index: usize| {
+        (from[index] as f32 + (to[index] as f32 - from[index] as f32) * t).round() as u8
+    };
+    [channel(0), channel(1), channel(2)]
+}
+
+/// Signed distance from a point to a rounded square centered on `(cx, cy)` with the
+/// given half extent and corner radius; negative inside the shape.
+fn rounded_square_distance(px: f32, py: f32, cx: f32, cy: f32, half: f32, radius: f32) -> f32 {
+    let qx = (px - cx).abs() - (half - radius);
+    let qy = (py - cy).abs() - (half - radius);
+    let ox = qx.max(0.0);
+    let oy = qy.max(0.0);
+    (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - radius
+}
+
+/// Opens the folder containing `path` in the platform file manager, highlighting the
+/// file where the platform supports it, and reaps the spawned child where the
+/// platform would otherwise leave a zombie.
+#[cfg(windows)]
+fn reveal_output(path: &Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    // Verbatim `\\?\...` paths make explorer's /select highlight fail, and its
+    // argument parser is quirky, so pass the select clause as one raw argument.
+    let clean = ben3_cutout::strip_windows_verbatim(path.to_path_buf());
+    if clean.is_file() {
+        let text = clean.display().to_string();
+        if !text.contains('"') {
+            return std::process::Command::new("explorer.exe")
+                .raw_arg(format!("/select,\"{text}\""))
+                .spawn()
+                .map(|_| ());
+        }
+    }
+    let folder = clean.parent().unwrap_or(Path::new("."));
+    std::process::Command::new("explorer.exe")
+        .arg(folder)
+        .spawn()
+        .map(|_| ())
+}
+
+#[cfg(target_os = "macos")]
+fn reveal_output(path: &Path) -> std::io::Result<()> {
+    let child = if path.is_file() {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(path)
+            .spawn()?
+    } else {
+        let folder = path.parent().unwrap_or(Path::new("."));
+        std::process::Command::new("open").arg(folder).spawn()?
+    };
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn reveal_output(path: &Path) -> std::io::Result<()> {
+    let folder = path.parent().unwrap_or(Path::new("."));
+    let child = std::process::Command::new("xdg-open").arg(folder).spawn()?;
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 fn apply_style(ctx: &egui::Context) {
@@ -526,21 +1005,52 @@ fn apply_style(ctx: &egui::Context) {
         style.spacing.button_padding = egui::vec2(12.0, 7.0);
         style.spacing.item_spacing = egui::vec2(8.0, 7.0);
     });
-    if let Some(windows) = std::env::var_os("WINDIR") {
-        let path = PathBuf::from(windows).join("Fonts").join("meiryo.ttc");
-        if let Ok(data) = std::fs::read(path) {
-            let mut fonts = egui::FontDefinitions::default();
-            fonts
-                .font_data
-                .insert("meiryo".to_owned(), egui::FontData::from_owned(data).into());
-            fonts
-                .families
-                .entry(egui::FontFamily::Proportional)
-                .or_default()
-                .push("meiryo".to_owned());
-            ctx.set_fonts(fonts);
+    if let Some(data) = cjk_font_candidates()
+        .into_iter()
+        .find_map(|path| std::fs::read(path).ok())
+    {
+        let mut fonts = egui::FontDefinitions::default();
+        fonts
+            .font_data
+            .insert("cjk".to_owned(), egui::FontData::from_owned(data).into());
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .push("cjk".to_owned());
+        ctx.set_fonts(fonts);
+    }
+}
+
+/// Candidate system CJK font files for the current platform, in preference order.
+fn cjk_font_candidates() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    #[cfg(windows)]
+    {
+        if let Some(windows) = std::env::var_os("WINDIR") {
+            let fonts = PathBuf::from(windows).join("Fonts");
+            candidates.push(fonts.join("meiryo.ttc"));
+            candidates.push(fonts.join("YuGothM.ttc"));
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(PathBuf::from(
+            "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
+        ));
+        candidates.push(PathBuf::from("/System/Library/Fonts/Hiragino Sans GB.ttc"));
+        candidates.push(PathBuf::from("/System/Library/Fonts/AppleSDGothicNeo.ttc"));
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        candidates.push(PathBuf::from(
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        ));
+        candidates.push(PathBuf::from(
+            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        ));
+    }
+    candidates
 }
 
 fn card() -> egui::Frame {
@@ -565,7 +1075,13 @@ fn primary(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add(primary_button(text))
 }
 
-fn preview(ui: &mut egui::Ui, label: &str, texture: Option<&TextureHandle>, height: f32) {
+fn preview(
+    ui: &mut egui::Ui,
+    label: &str,
+    texture: Option<&TextureHandle>,
+    bg: PreviewBackground,
+    height: f32,
+) {
     card().inner_margin(12.0).show(ui, |ui| {
         ui.strong(label);
         let (rect, _) = ui.allocate_exact_size(
@@ -573,20 +1089,7 @@ fn preview(ui: &mut egui::Ui, label: &str, texture: Option<&TextureHandle>, heig
             Sense::hover(),
         );
         let painter = ui.painter_at(rect);
-        let tile = 16.0;
-        painter.rect_filled(rect, 0, Color32::from_rgb(72, 71, 82));
-        for y in 0..(rect.height() / tile).ceil() as i32 {
-            for x in 0..(rect.width() / tile).ceil() as i32 {
-                if (x + y) % 2 == 0 {
-                    let min = rect.min + egui::vec2(x as f32 * tile, y as f32 * tile);
-                    painter.rect_filled(
-                        egui::Rect::from_min_size(min, Vec2::splat(tile)),
-                        0,
-                        Color32::from_rgb(93, 92, 106),
-                    );
-                }
-            }
-        }
+        draw_backdrop(&painter, rect, bg);
         if let Some(texture) = texture {
             let size = texture.size_vec2();
             let scale = (rect.width() / size.x).min(rect.height() / size.y);
@@ -599,4 +1102,137 @@ fn preview(ui: &mut egui::Ui, label: &str, texture: Option<&TextureHandle>, heig
             );
         }
     });
+}
+
+/// Single wide compare card: the original on the left of a draggable divider and the
+/// transparent cutout on the right, over the selected preview backdrop.
+fn split_preview(
+    ui: &mut egui::Ui,
+    split: &mut f32,
+    bg: PreviewBackground,
+    original: Option<&TextureHandle>,
+    transparent: Option<&TextureHandle>,
+    height: f32,
+) {
+    card().inner_margin(12.0).show(ui, |ui| {
+        ui.strong("Compare (drag divider)");
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width().max(1.0), height),
+            Sense::click_and_drag(),
+        );
+        let size = original
+            .or(transparent)
+            .map(|texture| texture.size_vec2())
+            .unwrap_or(Vec2::splat(1.0));
+        let scale = (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
+        // The divider maps onto the fitted image area, not the whole card, so the
+        // pointer lands exactly where the split line is drawn.
+        let image_rect = egui::Rect::from_center_size(rect.center(), size * scale);
+        if (response.dragged() || response.clicked())
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            *split =
+                ((pointer.x - image_rect.left()) / image_rect.width().max(1.0)).clamp(0.02, 0.98);
+        }
+        if response.hovered()
+            && response
+                .hover_pos()
+                .is_some_and(|pointer| image_rect.contains(pointer))
+        {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        let painter = ui.painter_at(rect);
+        draw_backdrop(&painter, rect, bg);
+        let split_x = image_rect.left() + image_rect.width() * *split;
+        if let Some(texture) = original {
+            ui.painter_at(egui::Rect::from_min_max(
+                image_rect.min,
+                egui::pos2(split_x, image_rect.bottom()),
+            ))
+            .image(
+                texture.id(),
+                image_rect,
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        if let Some(texture) = transparent {
+            ui.painter_at(egui::Rect::from_min_max(
+                egui::pos2(split_x, image_rect.top()),
+                image_rect.max,
+            ))
+            .image(
+                texture.id(),
+                image_rect,
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        let knob = egui::pos2(split_x, image_rect.center().y);
+        painter.line_segment(
+            [
+                egui::pos2(split_x, image_rect.top()),
+                egui::pos2(split_x, image_rect.bottom()),
+            ],
+            egui::Stroke::new(2.0_f32, ACCENT),
+        );
+        painter.circle_filled(knob, 10.0_f32, SURFACE);
+        painter.circle_stroke(knob, 10.0_f32, egui::Stroke::new(2.0_f32, ACCENT));
+    });
+}
+
+/// Fills `rect` with the selected preview backdrop style.
+fn draw_backdrop(painter: &egui::Painter, rect: egui::Rect, bg: PreviewBackground) {
+    match bg {
+        PreviewBackground::Checkerboard => {
+            let tile = 16.0;
+            painter.rect_filled(rect, 0, Color32::from_rgb(72, 71, 82));
+            for y in 0..(rect.height() / tile).ceil() as i32 {
+                for x in 0..(rect.width() / tile).ceil() as i32 {
+                    if (x + y) % 2 == 0 {
+                        let min = rect.min + egui::vec2(x as f32 * tile, y as f32 * tile);
+                        painter.rect_filled(
+                            egui::Rect::from_min_size(min, Vec2::splat(tile)),
+                            0,
+                            Color32::from_rgb(93, 92, 106),
+                        );
+                    }
+                }
+            }
+        }
+        PreviewBackground::Dark => {
+            painter.rect_filled(rect, 0, Color32::from_rgb(24, 24, 28));
+        }
+        PreviewBackground::Light => {
+            painter.rect_filled(rect, 0, Color32::from_rgb(240, 242, 246));
+        }
+        PreviewBackground::Green => {
+            painter.rect_filled(rect, 0, Color32::from_rgb(38, 178, 96));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_generated_cutout_stem;
+
+    #[test]
+    fn generated_cutout_stems_are_detected() {
+        assert!(is_generated_cutout_stem("photo_cutout"));
+        assert!(is_generated_cutout_stem("photo_cutout (2)"));
+        assert!(is_generated_cutout_stem("photo_cutout (12)"));
+        assert!(is_generated_cutout_stem("はるか_cutout (3)"));
+    }
+
+    #[test]
+    fn other_stems_stay_input_images() {
+        assert!(!is_generated_cutout_stem("hero_cutout_ref"));
+        assert!(!is_generated_cutout_stem("photo"));
+        assert!(!is_generated_cutout_stem("photo (2)"));
+        assert!(!is_generated_cutout_stem("cutout (2)"));
+        assert!(!is_generated_cutout_stem("photo_cutout (x)"));
+        assert!(!is_generated_cutout_stem("photo_cutout ()"));
+        assert!(!is_generated_cutout_stem("photo_cutout (2"));
+        assert!(!is_generated_cutout_stem(""));
+    }
 }

@@ -1,5 +1,5 @@
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -23,6 +23,11 @@ struct CutRequest {
     inputs: Vec<String>,
     #[schemars(description = "Optional absolute path to a new .png file. For one input only.")]
     output: Option<String>,
+    #[serde(default)]
+    #[schemars(
+        description = "Run horizontal flip ensemble (2x inference) for refined edges like hair or glass. Defaults to false."
+    )]
+    flip_ensemble: bool,
 }
 
 struct CutoutServer {
@@ -57,14 +62,58 @@ impl CutoutServer {
             Err(error) => CallToolResult::structured_error(json!({"error": error.to_string()})),
         }
     }
+
+    #[tool(
+        description = "Check BEN3 Cutout model, ONNX Runtime, GPU/CPU device status, and context-menu registration without modifying files."
+    )]
+    async fn get_engine_status(&self) -> CallToolResult {
+        let config = self.config.clone();
+        let engine = Arc::clone(&self.engine);
+        let result = tokio::task::spawn_blocking(move || engine_status(config, engine)).await;
+
+        match result {
+            Ok(Ok(value)) => CallToolResult::structured(value),
+            Ok(Err(error)) => {
+                CallToolResult::structured_error(json!({"error": format!("{error:#}")}))
+            }
+            Err(error) => CallToolResult::structured_error(json!({"error": error.to_string()})),
+        }
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for CutoutServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_instructions("Use remove_background with absolute image paths on this machine. The operation runs locally.")
+            .with_instructions("Use remove_background with absolute local image paths (optional flip_ensemble for tricky edges), or get_engine_status to inspect model and GPU/CPU readiness.")
     }
+}
+
+/// Whether `path` is an absolute path on a local filesystem. On Windows, only drive
+/// letter prefixes (`Disk` and `VerbatimDisk`) are accepted, so UNC paths
+/// (`\\server\share`), verbatim UNC (`\\?\UNC\...`) and device namespace paths
+/// (`\\.\...`) are rejected, and a crafted input or output path cannot make this
+/// process authenticate outbound to a remote SMB server (NTLM credential leak) or
+/// touch device paths.
+fn is_safe_local_absolute(path: &Path) -> bool {
+    if !path.is_absolute() || !path.has_root() {
+        return false;
+    }
+    // Allow only plain drive-letter prefixes (and their verbatim form); UNC shares and
+    // device namespace paths must never reach the filesystem layer.
+    #[cfg(windows)]
+    {
+        matches!(
+            path.components().next(),
+            Some(std::path::Component::Prefix(prefix))
+                if matches!(
+                    prefix.kind(),
+                    std::path::Prefix::Disk(..) | std::path::Prefix::VerbatimDisk(..)
+                )
+        )
+    }
+    #[cfg(not(windows))]
+    true
 }
 
 fn cut_batch(
@@ -83,17 +132,21 @@ fn cut_batch(
     );
     let output = request.output.map(PathBuf::from);
     ensure!(
-        output.as_ref().is_none_or(|path| path.is_absolute()),
-        "The output path must be absolute"
+        output
+            .as_ref()
+            .is_none_or(|path| is_safe_local_absolute(path)),
+        "The output path must be a local absolute path"
     );
     let inputs: Vec<_> = request.inputs.into_iter().map(PathBuf::from).collect();
     ensure!(
-        inputs.iter().all(|path| path.is_absolute()),
-        "Input paths must be absolute"
+        inputs.iter().all(|path| is_safe_local_absolute(path)),
+        "Input paths must be local absolute paths"
     );
-    let mut engine = engine
-        .lock()
-        .map_err(|_| anyhow::anyhow!("Inference worker lock failed"))?;
+    let mut engine = engine.lock().unwrap_or_else(|poisoned| {
+        let mut guard = poisoned.into_inner();
+        *guard = None;
+        guard
+    });
     ensure!(!cancelled(), "Background removal cancelled");
     if engine.is_none() {
         *engine = Some(Engine::open(config)?);
@@ -107,19 +160,62 @@ fn cut_batch(
             input,
             output: output.clone(),
         };
-        match engine.cut(&job) {
+        match engine.cut_with_options(&job, request.flip_ensemble) {
             Ok(cutout) => {
                 succeeded += 1;
                 results.push(json!({"ok": true, "result": cutout}));
             }
-            Err(error) => results
-                .push(json!({"ok": false, "input": job.input, "error": format!("{error:#}")})),
+            Err(error) => results.push(json!({
+                "ok": false,
+                "input": job.input.to_string_lossy(),
+                "error": format!("{error:#}")
+            })),
         }
     }
     Ok(json!({"succeeded": succeeded, "failed": results.len() - succeeded, "results": results}))
 }
 
-#[tokio::main(flavor = "multi_thread", worker_threads = 2)]
+fn engine_status(config: Config, engine: Arc<Mutex<Option<Engine>>>) -> Result<serde_json::Value> {
+    // Use try_lock so status checks return immediately behind an active batch and
+    // recover cleanly if a prior inference panic poisoned the mutex.
+    let (loaded, engine_busy) = match engine.try_lock() {
+        Ok(guard) => (
+            guard
+                .as_ref()
+                .map(|loaded| (loaded.device(), loaded.fallback().map(str::to_owned))),
+            false,
+        ),
+        Err(std::sync::TryLockError::WouldBlock) => (None, true),
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+            let mut guard = poisoned.into_inner();
+            *guard = None;
+            (None, false)
+        }
+    };
+    let (report, engine_loaded) = match loaded {
+        Some((device, fallback)) => (
+            ben3_cutout::DoctorReport::from_loaded(&config, device, fallback.as_deref()),
+            true,
+        ),
+        None => (ben3_cutout::DoctorReport::probe_paths(&config), engine_busy),
+    };
+    let mut value = serde_json::to_value(&report)?;
+    if let Some(object) = value.as_object_mut() {
+        object.insert("engine_loaded".to_owned(), engine_loaded.into());
+        object.insert("engine_busy".to_owned(), engine_busy.into());
+        object.insert(
+            "menu_installed".to_owned(),
+            ben3_cutout::menu::is_installed().into(),
+        );
+        object.insert(
+            "menu_name".to_owned(),
+            ben3_cutout::menu::platform_menu_name().into(),
+        );
+    }
+    Ok(value)
+}
+
+#[tokio::main(flavor = "current_thread")]
 pub async fn serve(config: Config) -> Result<()> {
     let server = CutoutServer {
         config,
@@ -132,4 +228,36 @@ pub async fn serve(config: Config) -> Result<()> {
         .waiting()
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[cfg(windows)]
+    fn local_absolute_paths_accept_drives_and_reject_unc() {
+        assert!(is_safe_local_absolute(Path::new(r"C:\photos\a.png")));
+        assert!(is_safe_local_absolute(Path::new(r"\\?\C:\photos\a.png")));
+        assert!(!is_safe_local_absolute(Path::new(r"\\server\share\a.png")));
+        assert!(!is_safe_local_absolute(Path::new(
+            r"\\?\UNC\server\share\a.png"
+        )));
+        assert!(!is_safe_local_absolute(Path::new(r"\\.\C:\photos\a.png")));
+        assert!(!is_safe_local_absolute(Path::new(r"\\.\PhysicalDrive0")));
+        assert!(!is_safe_local_absolute(Path::new(
+            r"\\.\UNC\host\share\x.png"
+        )));
+        assert!(!is_safe_local_absolute(Path::new(
+            r"\\?\GLOBALROOT\Device\Mup\host\share\x.png"
+        )));
+        assert!(!is_safe_local_absolute(Path::new("a.png")));
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn local_absolute_paths_accept_root_and_reject_relative() {
+        assert!(is_safe_local_absolute(Path::new("/tmp/a.png")));
+        assert!(!is_safe_local_absolute(Path::new("a.png")));
+    }
 }

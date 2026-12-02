@@ -1,9 +1,12 @@
 """Export the known BEN3 public generator to the desktop inference contract."""
 
 import argparse
+import hashlib
 import importlib.util
+import os
 from pathlib import Path
 import sys
+import tempfile
 
 import numpy as np
 import onnx
@@ -19,6 +22,14 @@ def load_reference(path: Path):
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 class AlphaGraph(torch.nn.Module):
@@ -110,7 +121,12 @@ def main():
     # Use an exporter-compatible attention graph and let ONNX Runtime optimize it.
     model.encoder.config._attn_implementation = "eager"
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    partial = args.output.with_suffix(".exporting.onnx")
+    # Export into a unique temp file in the output directory so concurrent
+    # exports of the same target never overwrite each other's partial output.
+    handle = tempfile.NamedTemporaryFile(
+        dir=args.output.parent, prefix=f".{args.output.name}.", suffix=".exporting.onnx", delete=False)
+    handle.close()
+    partial = Path(handle.name)
     try:
         with torch.inference_mode():
             torch.onnx.export(
@@ -123,12 +139,31 @@ def main():
                 dynamo=False,
                 external_data=False,
             )
+        # Stamp the exported graph with a cache key so external caches can
+        # tell apart every weights/size/head-selection combination. Pinned
+        # ORT 1.31.1 reads COREML_CACHE_KEY in its CoreML EP check and only
+        # accepts values of at most 64 alphanumeric characters, so keep a
+        # short lowercase hex digest.
+        cache_key = hashlib.sha256(f"{sha256_file(args.weights)}:{args.size}:{'selected' if args.selected_head else 'all'}".encode()).hexdigest()[:32]
+        graph = onnx.load(partial)
         if args.selected_head:
-            graph = onnx.load(partial)
             select_mask_head(graph)
-            onnx.save(graph, partial)
+        cache_entry = graph.metadata_props.add()
+        cache_entry.key = "COREML_CACHE_KEY"
+        cache_entry.value = cache_key
+        onnx.save(graph, partial)
         onnx.checker.check_model(str(partial))
-        partial.rename(args.output)
+        # Publish the result without clobbering a concurrent writer's output.
+        try:
+            os.link(partial, args.output)
+        except FileExistsError:
+            raise RuntimeError(f"Output already exists: {args.output}") from None
+        except OSError:
+            # Hard links are unsupported on this filesystem; fall back to a
+            # checked rename, which still never clobbers an existing output.
+            if args.output.exists():
+                raise RuntimeError(f"Output already exists: {args.output}") from None
+            partial.replace(args.output)
     finally:
         partial.unlink(missing_ok=True)
     print(args.output)

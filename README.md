@@ -1,31 +1,144 @@
 # BEN3 Cutout
 
-Remove image backgrounds locally on Windows with BEN3. Drop files into the desktop app, use the Explorer context menu, or let an AI client call the same Rust engine over MCP. Cutouts are saved as full-resolution RGBA PNGs with soft alpha. Originals are preserved.
+[日本語版 (README.ja.md)](README.ja.md)
 
-## Windows quick start
+BEN3 Cutout removes image backgrounds locally with the BEN3 model. One Rust + ONNX Runtime engine backs four entrypoints: a desktop app, right-click menu integrations, a CLI and an MCP server. All inference runs on your machine. Cutouts are saved as full-resolution RGBA PNGs with soft alpha beside the originals, which are never modified. PNG, JPEG, WebP, BMP and TIFF still images are supported, EXIF orientation is applied before inference, and loading is capped at 16384x16384 and 50 megapixels.
 
-1. Put the Windows x64 runtime DLLs beside both executables. If they are missing, run `install-runtime.ps1` in the extracted app folder.
-2. Place the exported BEN3 graph at `model/ben3-1024.onnx`. The [model preparation steps](#build-from-source) generate it from the published safetensors weights.
-3. Open `ben3-cutout-desktop.exe` and drop your images. **Choose images** and **Ctrl+O** also start a batch.
+## Entrypoints
 
-**Auto** tries DirectML and falls back to CPU on a runtime error. **Settings** also lets you choose CPU or GPU explicitly. The output view shows which device processed each image. PNG, JPEG, WebP, BMP and TIFF are supported for still images. Batch processing reuses the inference session.
+### Desktop GUI (`ben3-cutout-desktop`)
 
-In **Settings**, select **Add Explorer menu** to use **BEN3 Cutout · 背景を透過** on an image. On Windows 11, find it under **Show more options**. The menu belongs to the current Windows user and can be removed in Settings.
+- Drag files or folders onto the window to start a batch. Folders are scanned up to depth 3 and a batch takes at most 64 images. **Choose images** and Ctrl+O (Cmd+O on macOS) also start a batch.
+- On Linux under Wayland, upstream `winit` drag-and-drop does not emit file drop events, so start a batch with **Choose images** / Ctrl+O or launch the app with `WINIT_UNIX_BACKEND=x11` to run through X11/XWayland.
+- The preview pane switches between `Checker`, `Dark`, `Light` and `Green` backdrops behind the transparent result.
+- Comparison runs as `Side-by-side` columns or an interactive `Split Slider` you drag across the image.
+- The optional `2x flip ensemble` runs a mirrored second pass and averages the two masks, which steadies tricky edges such as hair and glass.
+- Preferences (backend, model path, flip ensemble, backdrop, comparison mode) persist in `settings.json` under `%APPDATA%\BEN3 Cutout` on Windows, `~/Library/Application Support/BEN3 Cutout` on macOS and `$XDG_CONFIG_HOME/ben3-cutout` (default `~/.config/ben3-cutout`) on Linux.
+- Each result is written atomically as `<name>_cutout.png` beside the original, with ` (2)`, ` (3)` suffixes when the name is taken. The result view shows the source resolution and the device that processed each image, and reports CPU fallback when the GPU path failed.
 
-### 日本語
+### Right-click integration
 
-`ben3-cutout-desktop.exe` に画像をドロップすると、元画像の隣に `画像名_cutout.png` を保存します。同名の出力があると連番が付きます。設定の **Add Explorer menu** で、Windows 11 の右クリック → **その他のオプションを確認** からも実行できます。画像の推論はローカルで完結します。
+- **Windows Explorer**: the entry `BEN3 Cutout · 背景を透過` is registered per user under `HKCU\Software\Classes\SystemFileAssociations` for every supported extension, so no admin rights are needed and removal touches nothing else. Install it from the desktop app's **Settings** or with `ben3-cutout menu install`; on Windows 11 it appears under **Show more options**.
+- **macOS Finder**: installing writes the Quick Action bundle `BEN3 Cutout.workflow` into `~/Library/Services`, which adds **Quick Actions → BEN3 Cutout** to the Finder context menu for image files. The same `menu install` and **Settings** control covers it. The Quick Action invokes the app via `--cut`, while Finder **Open With** is intentionally not registered.
+- `menu uninstall` removes the integration and `menu status` reports whether it is installed. Right-click integration is Windows and macOS only.
+- Alternatively, [Flect](integrations/flect/README.md) can add BEN3 as the engine behind its own batch Explorer integration.
 
-## CLI and MCP
+### CLI (`ben3-cutout`)
 
 ```powershell
 .\ben3-cutout.exe cut photo.jpg illustration.png
 .\ben3-cutout.exe cut --backend cpu --threads 8 photo.jpg -o photo-alpha.png
 .\ben3-cutout.exe cut --backend gpu --adapter 0 --json photo.jpg
+.\ben3-cutout.exe cut --flip-ensemble photo.jpg
+.\ben3-cutout.exe doctor --json
 .\ben3-cutout.exe menu install
 ```
 
-Use the executable's absolute path in your MCP client's stdio configuration. The tool `remove_background` accepts `inputs`, a list of 1–64 absolute image paths, and `output`, an optional absolute path to a new PNG for a single input. It returns per-image success, output path, dimensions, and device. Keep the MCP process running to reuse the loaded model across calls.
+- `cut` accepts one or more images. `--backend` is `auto` (try the GPU, fall back to CPU), `cpu` or `gpu`; `--adapter` selects a DirectML device index on Windows; `--threads` sets the intra-op thread count; `--flip-ensemble` enables the mirrored second pass; `--json` emits one JSON result per input; `--profile <prefix>` writes an ONNX Runtime profiling trace; `-o` routes a single input to one new PNG path.
+- `doctor` prints the resolved model path, runtime library, requested backend, active device and any GPU fallback reason. `--json` emits the same report as JSON for scripts.
+- `menu install` registers the right-click integration for the current user (it defaults to the desktop executable beside the CLI, and `--desktop <path>` points elsewhere), `menu uninstall` removes it, `menu status` reports its state.
+
+### MCP server (`ben3-cutout mcp`)
+
+`ben3-cutout mcp` serves the same engine over the Model Context Protocol on stdio for AI clients.
+
+- `remove_background` takes `inputs` (1 to 64 absolute image paths), an optional `output` (absolute path to a new `.png`, for a single input) and an optional `flip_ensemble` flag. It returns per-image success, output path, dimensions and device, and preserves the originals.
+- `get_engine_status` reports the resolved model, runtime library, active backend and device so a client can check the setup before cutting. Until the first `remove_background` call initializes the session, `active_device` is `null` (`engine_loaded: false`).
+- Keep the process running between calls to reuse the loaded model. The server runs with the same filesystem access as the user who launched it.
+
+## Platform support
+
+| Platform | Status | CPU | GPU | Native runtime |
+| --- | --- | --- | --- | --- |
+| Windows x64 | Verified on hardware | Yes | DirectML | `onnxruntime.dll` + `DirectML.dll` from `tools/install-runtime.ps1` (Windows ML 2.6.93, bundling ONNX Runtime 1.30.1) |
+| macOS Apple Silicon (arm64) | Cross-platform implementation and CI build ready, native hardware validation pending | Yes | CoreML | `libonnxruntime.dylib` from `tools/install-runtime-macos.sh` (ONNX Runtime 1.31.1) |
+| macOS Intel (x86_64) | Runs with a system runtime | Yes | Not available | Homebrew `onnxruntime` selected through `BEN3_ORT` |
+| Linux x64 / arm64 | Desktop GUI, CLI and MCP on CPU | Yes | Not available | `libonnxruntime.so` from `BEN3_ORT` or the system paths `/usr/local/lib` and `/usr/lib` |
+
+- `auto` tries the GPU first and falls back to CPU when the provider cannot initialize; every entrypoint reports the fallback.
+- CoreML runs the graph as an `MLProgram` with the `FastPrediction` specialization strategy, static input shapes and all compute units. Compiled programs are cached in `~/Library/Caches/BEN3 Cutout/coreml-cache`, which `BEN3_COREML_CACHE` can move.
+- The pinned macOS NuGet package only ships the `osx-arm64` library. On an Intel Mac run `brew install onnxruntime` and export `BEN3_ORT`, for example `/usr/local/lib/libonnxruntime.dylib`. `/opt/homebrew/lib` and `/usr/local/lib` are searched automatically on macOS.
+- Runtime libraries must expose ONNX Runtime API 30 or later.
+- `tools/package-macos.sh` assembles a `BEN3 Cutout.app` that targets macOS 14 or later, matching the pinned ONNX Runtime 1.31.1 arm64 dylib (`minos 14.0.0`), with the model under `Contents/Resources/model` and the runtime under `Contents/Frameworks`.
+
+## Quick start
+
+### Prebuilt release ZIP
+
+Download the ZIP for your platform from the GitHub Releases page and unpack it. Each archive carries the executables, the runtime and model setup scripts, and the bundled third-party notices.
+
+**Windows (`ben3-cutout-win-x64.zip`)**
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install-runtime.ps1
+powershell -ExecutionPolicy Bypass -File .\tools\prepare-model.ps1
+.\ben3-cutout-desktop.exe
+```
+
+`install-runtime.ps1` restores the runtime DLLs beside the executables. `tools\prepare-model.ps1` needs `uv` once and exports `model\ben3-1024.onnx` into the extracted folder. The scripts are invoked with `powershell -ExecutionPolicy Bypass -File` because entries of a downloaded ZIP carry a Zone.Identifier mark and the default execution policy would refuse to run them directly. Then launch `.\ben3-cutout-desktop.exe`, or check the setup with `.\ben3-cutout.exe doctor`.
+
+**macOS (`ben3-cutout-macos-arm64.zip`)**
+
+```bash
+./tools/prepare-model.sh
+xattr -dr com.apple.quarantine "BEN3 Cutout.app"
+open "BEN3 Cutout.app"
+```
+
+The release ZIP already bundles the MIT-licensed `libonnxruntime.dylib` for Apple Silicon in `BEN3 Cutout.app/Contents/Frameworks`, so release downloaders only need `./tools/prepare-model.sh`, which exports the model to `~/Library/Application Support/BEN3 Cutout/model/ben3-1024.onnx`. The shipped bundle is ad-hoc signed, so remove the macOS quarantine mark with `xattr -dr com.apple.quarantine "BEN3 Cutout.app"` before opening it. Run `./install-runtime-macos.sh` only to reinstall the runtime or to switch to the standalone CLI outside the `.app`; it installs `libonnxruntime.dylib` into `~/Library/Application Support/BEN3 Cutout`. Open `BEN3 Cutout.app` without modifying the signed bundle.
+
+### Windows
+
+```powershell
+cargo build --locked --release --target x86_64-pc-windows-msvc
+.\tools\prepare-model.ps1
+.\tools\install-runtime.ps1 -Destination .\target\x86_64-pc-windows-msvc\release
+.\tools\package-windows.ps1 -WithRuntime -Model .\dist\model\ben3-1024.onnx -Zip
+.\dist\ben3-cutout-win-x64\ben3-cutout-desktop.exe
+```
+
+The build needs Rust 1.92+ and the MSVC Build Tools, and the model export needs `uv` once. In an extracted release folder, `.\install-runtime.ps1` restores the runtime DLLs beside the executables when they are missing.
+
+### macOS
+
+```bash
+cargo build --locked --release
+./tools/install-runtime-macos.sh --dest target/release
+./tools/prepare-model.sh
+./tools/package-macos.sh --model dist/model/ben3-1024.onnx --with-runtime --zip
+open dist/ben3-cutout-macos/"BEN3 Cutout.app"
+```
+
+The build needs Rust 1.92+ and the Xcode Command Line Tools, and the model export needs `uv` once. Running `./tools/install-runtime-macos.sh` without `--dest` installs `libonnxruntime.dylib` into `~/Library/Application Support/BEN3 Cutout` so CLI or bundled installs can load it without modifying a signed `.app`. For CLI-only use without the `.app` bundle, run `target/release/ben3-cutout`.
+
+### Linux
+
+```bash
+cargo build --locked --release
+export BEN3_MODEL=/path/to/ben3-1024.onnx
+export BEN3_ORT=/path/to/libonnxruntime.so
+./target/release/ben3-cutout cut photo.jpg
+```
+
+Installing `libonnxruntime.so` under `/usr/local/lib` removes the need for `BEN3_ORT`. The GUI needs the X11/Wayland/Mesa dev stack at build time and a display server at runtime.
+
+## Model preparation and export
+
+`tools/prepare-model.ps1` (Windows) and `tools/prepare-model.sh` (macOS/Linux) produce the ONNX graph the engine loads. They download the pinned [BEN3 safetensors checkpoint](https://huggingface.co/StudioYebisu-ship-it/BEN3-safetensors-ComfyUI/tree/daa332318560b94800483f8670cbaf0c5dd1c4e9) and the pinned [ComfyUI-BEN3](https://github.com/yebisu0529-ship-it/ComfyUI-BEN3/tree/cfce04a13e61694af02745df5314a39ccf09498f) `ben3_runtime.py`, verify both SHA-256 checksums, create a uv-managed Python 3.13 environment with pinned export dependencies, and run `tools/export_ben3.py`, writing `dist/model/ben3-1024.onnx` by default. `--size 512|768|1024` selects the fixed input size, and `--weights`, `--reference` and `--output` reuse local files instead of the pinned downloads.
+
+By default the exporter applies the selected-mask-head optimization, an approach taken from [ben3-mlx](https://github.com/kikutadev/ben3-mlx/tree/6788e4467a33e3d2dd15512c48c124e13c886830). The classifier's winning mask head is found with ArgMax and the graph is rewritten to Gather only that head's convolution weights before the final spatial and pointwise convolutions, so the two unused heads never execute. Pass `--all-mask-heads` (`-AllMaskHeads`) to export the original three-head graph for comparison.
+
+The Rust engine handles the rest of the pipeline. It resizes input with Lanczos4 to the fixed size, normalizes with ImageNet mean/std, runs fixed-size inference, upscales the predicted alpha bilinearly back to the source resolution, and composes soft alpha where the input's existing alpha channel is multiplied by the predicted mask. Fully transparent pixels (`alpha == 0`) have their RGB channels zeroed, so removed background content is not retained and outputs stay compact, while the source's ICC color profile is preserved. Outputs are written atomically, so a partial PNG can never replace a file.
+
+Resolution order for the model and the runtime:
+
+- The `--model` / `--ort` flags and the desktop **Settings** picker win first, then the `BEN3_MODEL`, `BEN3_ORT` and `BEN3_COREML_CACHE` environment variables.
+- Model fallback paths: `model/ben3-1024.onnx` beside the executable, `Contents/Resources/model` inside the macOS `.app` bundle, then the `model/ben3-1024.onnx` subdirectory of the per-user data folder (`%LOCALAPPDATA%\BEN3 Cutout\model\ben3-1024.onnx` on Windows, `~/Library/Application Support/BEN3 Cutout/model/ben3-1024.onnx` on macOS, `$XDG_DATA_HOME/ben3-cutout/model/ben3-1024.onnx` on Linux).
+- Runtime fallback paths, searched in this order: the directory beside the executable, then on macOS `Contents/Frameworks` inside the `.app`, `/opt/homebrew/lib`, `/usr/local/lib` and `~/Library/Application Support/BEN3 Cutout`, and on Linux `$XDG_DATA_HOME/ben3-cutout`, `/usr/local/lib`, `/usr/lib`, `/usr/lib/x86_64-linux-gnu`, `/usr/lib/aarch64-linux-gnu` and `/usr/lib64`.
+
+## MCP client configuration
+
+Point your MCP client at the CLI's absolute path with `mcp` as the argument.
 
 ```json
 {
@@ -38,28 +151,36 @@ Use the executable's absolute path in your MCP client's stdio configuration. The
 }
 ```
 
-For a local call, ask the client to remove the background from a file such as `C:\Photos\portrait.jpg`. It can write the PNG beside the input or specify a different existing output folder. The stdio server runs with the same filesystem access as its launching user.
+macOS `.app` installs use the binary inside the bundle.
 
-## Build from source
-
-On Windows x64, install [Rust](https://rustup.rs/) 1.92 or newer and the Microsoft C++ Build Tools and Windows SDK. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) for the one-time model export. The Windows package downloads its pinned runtime from Microsoft. The app itself uses the native ONNX Runtime library during inference.
-
-```powershell
-cargo build --locked --release --target x86_64-pc-windows-msvc
-.\tools\prepare-model.ps1
-.\tools\package-windows.ps1 -WithRuntime -Model .\dist\model\ben3-1024.onnx
-.\dist\ben3-cutout-win-x64\ben3-cutout-desktop.exe
+```json
+{
+  "mcpServers": {
+    "ben3-cutout": {
+      "command": "/Applications/BEN3 Cutout.app/Contents/MacOS/ben3-cutout",
+      "args": ["mcp"]
+    }
+  }
+}
 ```
 
-`prepare-model.ps1` verifies the pinned reference and checkpoint it downloads. Use `-Weights` to reuse an existing BEN3 safetensors file and `-Reference` for a local ComfyUI-BEN3 checkout. Model export requires Python and PyTorch once. Desktop, Explorer, CLI and MCP inference use the resulting ONNX graph directly.
+Both `remove_background` and `get_engine_status` are then available to the client. For a local call, ask the client to remove the background from a file such as `C:\Photos\portrait.jpg` or `/Users/you/Photos/portrait.jpg`. It can write the PNG beside the input, or name a new `.png` path with `output` to write elsewhere.
 
-The graph uses the public 1024×1024 BEN3 generator, graph pruning, and fixed-size inference. It gathers the weights for the classifier's winning mask head before running the final convolutions. Use `prepare-model.ps1 -AllMaskHeads` to export the original three-head graph for comparison. The Rust engine handles Lanczos4 input resizing, normalization, bilinear alpha resizing, and atomic output creation. Input alpha is multiplied by the predicted mask to preserve existing transparency. DirectML can assign supported graph partitions to the GPU and remaining operators to CPU.
+## Numerical parity
 
-`BEN3_MODEL` and `BEN3_ORT` can point to alternate local graph and runtime files. Dynamic libraries must expose ONNX Runtime API 30 or later. For provider diagnostics use `cut --profile path/to/trace-prefix`. The verified package is Windows x64. Apple Metal/MLX and other operating systems still need platform validation.
+`tools/check_parity.py` compares the Rust engine against the ComfyUI-BEN3 FP32 baseline, which runs the pinned reference implementation in PyTorch FP32 on CPU next to the exported `selected-head` graph. Results on the three reference images:
 
-## Flect
+| Image | Size (px) | Alpha MAE (8-bit) | Max diff (8-bit) | IoU vs ComfyUI | GPU vs CPU IoU |
+| --- | --- | --- | --- | --- | --- |
+| `dog.jpg` | 1546x1213 | 0.0161 | 10 | 0.999809 | 1.000000 |
+| `messi.jpg` | 548x342 | 0.0243 | 37 | 0.999244 | 1.000000 |
+| `illustration.png` | 540x811 | 0.0130 | 12 | 0.999920 | 1.000000 |
 
-The [Flect integration](integrations/flect/README.md) adds BEN3 to a build of Flect using its existing Explorer action and progress UI. It calls the Rust CLI once per batch and uses the same model as the standalone app.
+IoU is the mask agreement at the half-alpha threshold. The GPU rows used DirectML on Windows, and the DirectML and CPU outputs stay within one 8-bit alpha step of each other on every sample.
+
+## Flect integration
+
+The [Flect integration](integrations/flect/README.md) patches a build of [Flect](https://github.com/Ko7ayuki/Flect/tree/9caf61b33995360e9e7b790532f7ddd7ca408bbb) pinned at `9caf61b33995360e9e7b790532f7ddd7ca408bbb` so its AI background-removal action calls BEN3 Cutout. Flect keeps its Explorer command, progress UI, cancellation and output naming. The patched build invokes `ben3-cutout flect --manifest <file>`, where the manifest is a JSON list of input/output pairs. The CLI runs the batch in a single inference session and answers with one JSON line per file. Point the patched Flect at the CLI with the `FLECT_BEN3_EXE` environment variable.
 
 ## Upstream and licensing
 
@@ -69,4 +190,4 @@ The [Flect integration](integrations/flect/README.md) adds BEN3 to a build of Fl
 - [ben3-mlx](https://github.com/kikutadev/ben3-mlx/tree/6788e4467a33e3d2dd15512c48c124e13c886830) informed the selected-mask-head graph optimization.
 - [Flect](https://github.com/Ko7ayuki/Flect/tree/9caf61b33995360e9e7b790532f7ddd7ca408bbb) provides the Explorer integration point and batch contract.
 
-The application source is [MIT](LICENSE). Keep the [BEN3 notices](licenses/BEN3-MIT.txt) and [DINOv3 terms](licenses/DINOv3.md) with distributed model files and their ONNX derivatives. Keep [Flect's Apache 2.0 license](licenses/Flect-Apache-2.0.txt) with the Flect patch. Microsoft supplies and licenses the Windows ML runtime separately. The runtime setup includes its accompanying terms and notices.
+The application source is [MIT](LICENSE). DINOv3 carries its own separate license ([licenses/DINOv3.md](licenses/DINOv3.md)), distinct from this repository's MIT terms, so keep the [BEN3 notices](licenses/BEN3-MIT.txt) and the DINOv3 license file with distributed model files and their ONNX derivatives. [Flect's Apache 2.0 license](licenses/Flect-Apache-2.0.txt) goes with the Flect patch. Microsoft supplies and licenses the Windows ML runtime separately, and Windows bundles built with `tools/package-windows.ps1 -WithRuntime` redistribute it under Microsoft's separate redistributable terms, so keep `Windows-ML-LICENSE.txt` and `Windows-ML-ThirdPartyNotices.txt` with any bundle that ships the runtime. The macOS runtime installer stages `ONNXRuntime-LICENSE.txt` and `ONNXRuntime-ThirdPartyNotices.txt`, which also stay with any bundle that ships a runtime. Both release packages also ship a consolidated attribution document, [licenses/THIRD-PARTY-NOTICES.md](licenses/THIRD-PARTY-NOTICES.md), covering the embedded fonts, the direct Rust crates and the model, integration and runtime notice files.

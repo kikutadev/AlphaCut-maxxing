@@ -30,11 +30,16 @@ pub struct Cutout {
     pub width: u32,
     pub height: u32,
     pub device: Device,
+    pub elapsed_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fallback: Option<String>,
 }
 
 pub fn load_image(path: &Path) -> Result<DynamicImage> {
+    load_image_with_icc(path).map(|(image, _)| image)
+}
+
+pub(crate) fn load_image_with_icc(path: &Path) -> Result<(DynamicImage, Option<Vec<u8>>)> {
     ensure!(path.is_file(), "Image file is missing: {}", path.display());
     let file = File::open(path).with_context(|| format!("Cannot open {}", path.display()))?;
     let mut reader = ImageReader::new(BufReader::new(file)).with_guessed_format()?;
@@ -46,14 +51,20 @@ pub fn load_image(path: &Path) -> Result<DynamicImage> {
         .into_decoder()
         .with_context(|| format!("Unsupported image: {}", path.display()))?;
     let (width, height) = decoder.dimensions();
+    ensure!(width > 0 && height > 0, "Image has zero dimensions");
     ensure!(
         u64::from(width) * u64::from(height) <= 50_000_000,
         "Image exceeds 50 megapixels"
     );
     let orientation = decoder.orientation()?;
+    let icc = decoder
+        .icc_profile()
+        .ok()
+        .flatten()
+        .filter(|profile| !profile.is_empty());
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
-    Ok(image)
+    Ok((image, icc))
 }
 
 const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
@@ -105,6 +116,37 @@ pub(crate) fn model_pixels(image: &DynamicImage, size: u32) -> Vec<f32> {
     normalized
 }
 
+pub(crate) fn flip_nchw_horizontal(pixels: &[f32], size: usize) -> Vec<f32> {
+    debug_assert_eq!(pixels.len(), 3 * size * size);
+    let plane = size * size;
+    let mut flipped = vec![0.0; pixels.len()];
+    for (source, target) in pixels
+        .chunks_exact(plane)
+        .zip(flipped.chunks_exact_mut(plane))
+    {
+        for (row, target_row) in source.chunks_exact(size).zip(target.chunks_exact_mut(size)) {
+            for (index, value) in row.iter().rev().enumerate() {
+                target_row[index] = *value;
+            }
+        }
+    }
+    flipped
+}
+
+pub(crate) fn average_flipped_alpha(primary: &[f32], flipped: &[f32], size: usize) -> Vec<f32> {
+    debug_assert_eq!(primary.len(), size * size);
+    debug_assert_eq!(flipped.len(), size * size);
+    primary
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let x = index % size;
+            let y = index / size;
+            0.5 * (value + flipped[y * size + (size - 1 - x)])
+        })
+        .collect()
+}
+
 fn lanczos4(source: usize, target: usize) -> Vec<[(usize, f32); 8]> {
     (0..target)
         .map(|position| {
@@ -143,7 +185,12 @@ pub(crate) fn compose(mut output: RgbaImage, alpha: &[f32], size: u32) -> RgbaIm
             let top = alpha[y0 * size + x0] * (1.0 - fx) + alpha[y0 * size + x1] * fx;
             let bottom = alpha[y1 * size + x0] * (1.0 - fx) + alpha[y1 * size + x1] * fx;
             let mask = (top * (1.0 - fy) + bottom * fy).clamp(0.0, 1.0);
-            pixel[3] = (f32::from(pixel[3]) * mask).round() as u8;
+            let out_alpha = (f32::from(pixel[3]) * mask).round() as u8;
+            if out_alpha == 0 {
+                pixel.0 = [0, 0, 0, 0];
+            } else {
+                pixel[3] = out_alpha;
+            }
         }
     }
     output
@@ -160,7 +207,12 @@ fn bilinear(target: u32, source: u32) -> Vec<(usize, usize, f32)> {
         .collect()
 }
 
-pub(crate) fn save_png(input: &Path, output: Option<&Path>, image: &RgbaImage) -> Result<PathBuf> {
+pub(crate) fn save_png(
+    input: &Path,
+    output: Option<&Path>,
+    image: &RgbaImage,
+    icc_profile: Option<&[u8]>,
+) -> Result<PathBuf> {
     let output = output.map(std::path::absolute).transpose()?;
     if let Some(path) = &output {
         ensure!(
@@ -168,7 +220,11 @@ pub(crate) fn save_png(input: &Path, output: Option<&Path>, image: &RgbaImage) -
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("png")),
             "The output path must end in .png"
         );
-        ensure!(!path.exists(), "Output already exists: {}", path.display());
+        ensure!(
+            path.symlink_metadata().is_err(),
+            "Output already exists: {}",
+            path.display()
+        );
     }
     let parent = output
         .as_deref()
@@ -186,15 +242,20 @@ pub(crate) fn save_png(input: &Path, output: Option<&Path>, image: &RgbaImage) -
         .tempfile_in(parent)?;
     {
         let mut writer = BufWriter::new(temp.as_file_mut());
-        PngEncoder::new_with_quality(&mut writer, CompressionType::Fast, FilterType::Adaptive)
-            .write_image(
-                image.as_raw(),
-                image.width(),
-                image.height(),
-                image::ExtendedColorType::Rgba8,
-            )?;
+        let mut encoder =
+            PngEncoder::new_with_quality(&mut writer, CompressionType::Fast, FilterType::Adaptive);
+        if let Some(icc) = icc_profile.filter(|profile| !profile.is_empty()) {
+            let _ = encoder.set_icc_profile(icc.to_vec());
+        }
+        encoder.write_image(
+            image.as_raw(),
+            image.width(),
+            image.height(),
+            image::ExtendedColorType::Rgba8,
+        )?;
         writer.flush()?;
     }
+    temp.as_file().sync_all()?;
 
     if let Some(path) = output {
         temp.persist_noclobber(&path)
@@ -235,16 +296,92 @@ mod tests {
     }
 
     #[test]
+    fn zero_alpha_clears_background_rgb() {
+        let image = RgbaImage::from_pixel(1, 1, image::Rgba([210, 140, 80, 255]));
+        let output = compose(image, &[0.0], 1);
+        assert_eq!(output.as_raw(), &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn flip_nchw_horizontal_round_trips() {
+        let size = 4;
+        let pixels: Vec<f32> = (0..3 * size * size)
+            .map(|i| i as f32 * 0.25 - 3.5)
+            .collect();
+        let flipped = flip_nchw_horizontal(&pixels, size);
+        assert_eq!(flip_nchw_horizontal(&flipped, size), pixels);
+    }
+
+    #[test]
+    fn flip_nchw_horizontal_mirrors_columns_in_every_channel() {
+        let size = 3;
+        let value =
+            |channel: usize, y: usize, x: usize| f32::from((100 * channel + 10 * y + x) as u8);
+        let pixels: Vec<f32> = (0..3 * size * size)
+            .map(|i| value(i / (size * size), i / size % size, i % size))
+            .collect();
+        let flipped = flip_nchw_horizontal(&pixels, size);
+        for channel in 0..3 {
+            for y in 0..size {
+                for x in 0..size {
+                    assert_eq!(
+                        flipped[channel * size * size + y * size + x],
+                        value(channel, y, size - 1 - x)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn average_flipped_alpha_reverses_and_averages() {
+        let size = 3;
+        let primary: Vec<f32> = (0..size * size).map(|i| i as f32).collect();
+        let flipped: Vec<f32> = (0..size * size).map(|i| 100.0 + i as f32).collect();
+        let combined = average_flipped_alpha(&primary, &flipped, size);
+        for y in 0..size {
+            for x in 0..size {
+                assert_eq!(
+                    combined[y * size + x],
+                    0.5 * (primary[y * size + x] + flipped[y * size + (size - 1 - x)])
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn job_manifests_deserialize_without_new_fields() {
+        let job: Job =
+            serde_json::from_str(r#"{"input": "a.png", "output": "b.png"}"#).expect("valid job");
+        assert_eq!(job.input, PathBuf::from("a.png"));
+        assert_eq!(job.output, Some(PathBuf::from("b.png")));
+        let job: Job = serde_json::from_str(r#"{"input": "a.png"}"#).expect("valid job");
+        assert_eq!(job.input, PathBuf::from("a.png"));
+        assert_eq!(job.output, None);
+    }
+
+    #[test]
     fn png_outputs_never_replace_existing_files() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let input = dir.path().join("photo.png");
         let image = RgbaImage::new(1, 1);
-        let first = save_png(&input, None, &image)?;
-        let second = save_png(&input, None, &image)?;
+        let first = save_png(&input, None, &image, None)?;
+        let second = save_png(&input, None, &image, None)?;
         assert_ne!(first, second);
         assert_eq!(second.file_name().unwrap(), "photo_cutout (2).png");
-        assert!(save_png(&input, Some(&first), &image).is_err());
+        assert!(save_png(&input, Some(&first), &image, None).is_err());
         assert!(first.is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn png_outputs_preserve_icc_profile() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("tagged.png");
+        let image = RgbaImage::new(1, 1);
+        save_png(&path, Some(&path), &image, Some(&[1, 2, 3, 4]))?;
+        let (_, icc) = load_image_with_icc(&path)?;
+        assert_eq!(icc, Some(vec![1, 2, 3, 4]));
         Ok(())
     }
 }

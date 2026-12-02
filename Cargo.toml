@@ -5,22 +5,34 @@ edition = "2024"
 rust-version = "1.92"
 license = "MIT"
 default-run = "ben3-cutout"
+description = "Local BEN3 background removal via ONNX Runtime (DirectML/CoreML/CPU) with desktop GUI, CLI, MCP server, and Explorer/Finder integrations"
+readme = "README.md"
+keywords = ["background-removal", "onnxruntime", "mcp", "ben3", "cutout"]
+categories = ["command-line-utilities", "multimedia::images"]
 
 [dependencies]
 anyhow = "1.0"
 clap = { version = "4.5", features = ["derive", "env"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "tiff"] }
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-30", "load-dynamic", "directml"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-30", "load-dynamic", "directml", "coreml"] }
 rmcp = { version = "3.12.1", default-features = false, features = ["server", "macros", "transport-io"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tempfile = "3.24"
-tokio = { version = "1.48", features = ["macros", "rt-multi-thread", "sync"] }
+tokio = { version = "1.48", default-features = false, features = ["macros", "rt"] }
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 eframe = { version = "0.33.3", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
 rfd = { version = "0.18", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.33.3", default-features = false, features = ["accesskit", "default_fonts", "glow", "x11", "wayland"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
+
+[target.'cfg(windows)'.dependencies]
 winreg = "0.56"
 
 [profile.release]
 lto = "thin"
+strip = "symbols"
+codegen-units = 1

@@ -1,10 +1,10 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 #[path = "../desktop.rs"]
 mod desktop;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn main() {
     if let Err(error) = desktop::run() {
         rfd::MessageDialog::new()
@@ -12,10 +12,13 @@ fn main() {
             .set_title("BEN3 Cutout")
             .set_description(error.to_string())
             .show();
+        eprintln!("{error:#}");
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn main() {
-    eprintln!("The desktop app requires Windows. Use the ben3-cutout CLI on this platform.");
+    eprintln!(
+        "The BEN3 Cutout desktop app requires Windows, macOS, or Linux. Use the ben3-cutout CLI on this platform."
+    );
 }

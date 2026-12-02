@@ -13,7 +13,8 @@ BEN3 Cutout removes image backgrounds locally with the BEN3 model. One Rust + ON
 - The preview pane switches between `Checker`, `Dark`, `Light` and `Green` backdrops behind the transparent result.
 - Comparison runs as `Side-by-side` columns or an interactive `Split Slider` you drag across the image.
 - The optional `2x flip ensemble` runs a mirrored second pass and averages the two masks, which steadies tricky edges such as hair and glass.
-- Preferences (backend, model path, flip ensemble, backdrop, comparison mode) persist in `settings.json` under `%APPDATA%\BEN3 Cutout` on Windows, `~/Library/Application Support/BEN3 Cutout` on macOS and `$XDG_CONFIG_HOME/ben3-cutout` (default `~/.config/ben3-cutout`) on Linux.
+- The interactive **Strength** slider in **Settings** and the preview toolbar adjusts cutout aggressiveness from `-100` to `100` (default `0`; positive removes faint fringes, negative preserves fine hair or semi-transparent detail) in real time without re-running model inference, and **Save adjusted PNG** writes a new cutout from the cached mask. `strength` also persists in `settings.json`.
+- Preferences (backend, model path, flip ensemble, strength, backdrop, comparison mode) persist in `settings.json` under `%APPDATA%\BEN3 Cutout` on Windows, `~/Library/Application Support/BEN3 Cutout` on macOS and `$XDG_CONFIG_HOME/ben3-cutout` (default `~/.config/ben3-cutout`) on Linux.
 - Each result is written atomically as `<name>_cutout.png` beside the original, with ` (2)`, ` (3)` suffixes when the name is taken. The result view shows the source resolution and the device that processed each image, and reports CPU fallback when the GPU path failed.
 
 ### Right-click integration
@@ -30,11 +31,12 @@ BEN3 Cutout removes image backgrounds locally with the BEN3 model. One Rust + ON
 .\ben3-cutout.exe cut --backend cpu --threads 8 photo.jpg -o photo-alpha.png
 .\ben3-cutout.exe cut --backend gpu --adapter 0 --json photo.jpg
 .\ben3-cutout.exe cut --flip-ensemble photo.jpg
+.\ben3-cutout.exe cut --strength 30 photo.jpg
 .\ben3-cutout.exe doctor --json
 .\ben3-cutout.exe menu install
 ```
 
-- `cut` accepts one or more images. `--backend` is `auto` (try the GPU, fall back to CPU), `cpu` or `gpu`; `--adapter` selects a DirectML device index on Windows; `--threads` sets the intra-op thread count; `--flip-ensemble` enables the mirrored second pass; `--json` emits one JSON result per input; `--profile <prefix>` writes an ONNX Runtime profiling trace; `-o` routes a single input to one new PNG path.
+- `cut` accepts one or more images. `--backend` is `auto` (try the GPU, fall back to CPU), `cpu` or `gpu`; `--adapter` selects a DirectML device index on Windows; `--threads` sets the intra-op thread count; `--flip-ensemble` enables the mirrored second pass; `--strength <-100..100>` adjusts cutout aggressiveness (default `0`, positive removes faint fringes, negative preserves fine hair or semi-transparent detail); `--json` emits one JSON result per input; `--profile <prefix>` writes an ONNX Runtime profiling trace; `-o` routes a single input to one new PNG path.
 - `doctor` prints the resolved model path, runtime library, requested backend, active device and any GPU fallback reason. `--json` emits the same report as JSON for scripts.
 - `menu install` registers the right-click integration for the current user (it defaults to the desktop executable beside the CLI, and `--desktop <path>` points elsewhere), `menu uninstall` removes it, `menu status` reports its state.
 
@@ -42,7 +44,7 @@ BEN3 Cutout removes image backgrounds locally with the BEN3 model. One Rust + ON
 
 `ben3-cutout mcp` serves the same engine over the Model Context Protocol on stdio for AI clients.
 
-- `remove_background` takes `inputs` (1 to 64 absolute image paths), an optional `output` (absolute path to a new `.png`, for a single input) and an optional `flip_ensemble` flag. It returns per-image success, output path, dimensions and device, and preserves the originals.
+- `remove_background` takes `inputs` (1 to 64 absolute image paths), an optional `output` (absolute path to a new `.png`, for a single input), an optional `flip_ensemble` flag and an optional `strength` integer (`-100` to `100`, default `0`). It returns per-image success, output path, dimensions and device, and preserves the originals.
 - `get_engine_status` reports the resolved model, runtime library, active backend and device so a client can check the setup before cutting. Until the first `remove_background` call initializes the session, `active_device` is `null` (`engine_loaded: false`).
 - Keep the process running between calls to reuse the loaded model. The server runs with the same filesystem access as the user who launched it.
 

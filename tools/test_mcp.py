@@ -13,9 +13,12 @@ complete tool contract:
   5. A single-image run produces an RGBA cutout with the original
      dimensions and a non-trivial alpha channel.
   6. A `flip_ensemble` run produces the same kind of valid cutout.
-  7. A batched run (no explicit output) writes `<stem>_cutout.png` files
+  7. An out-of-range `strength` is rejected cleanly and an in-range
+     `strength` produces a valid cutout whose transparent pixels carry
+     zero RGB.
+  8. A batched run (no explicit output) writes `<stem>_cutout.png` files
      next to each input.
-  8. A final `get_engine_status` reports the engine loaded and an active
+  9. A final `get_engine_status` reports the engine loaded and an active
      device.
 
 On success the last thing printed to stdout is a JSON summary with
@@ -461,7 +464,52 @@ def run_tests(args, first_abs: Path) -> Path:
     )
     validate_cutout(flip_out, original_size, "flip-ensemble output")
 
-    # 8. batch run without an explicit output: cutouts land next to the inputs
+    # 8. strength contract: an out-of-range value is rejected cleanly and an
+    #    in-range value produces a valid cutout
+    resp = rpc(
+        "tools/call",
+        {
+            "name": "remove_background",
+            "arguments": {"inputs": [str(first_abs)], "strength": 150},
+        },
+        req_id=8,
+    )
+    check(
+        resp["result"].get("isError") is True,
+        f"remove_background should reject out-of-range strength 150: {json.dumps(resp)[:400]}",
+    )
+    strength_out = run_dir / "strength_cutout.png"
+    resp = rpc(
+        "tools/call",
+        {
+            "name": "remove_background",
+            "arguments": {
+                "inputs": [str(first_abs)],
+                "output": str(strength_out),
+                "strength": 30,
+            },
+        },
+        req_id=9,
+    )
+    check(
+        not resp["result"].get("isError"),
+        f"strength remove_background failed: {json.dumps(resp)[:400]}",
+    )
+    data = extract_structured(resp)
+    check(
+        data.get("succeeded") == 1,
+        f"strength remove_background: succeeded != 1: {data}",
+    )
+    validate_cutout(strength_out, original_size, "strength output")
+    with Image.open(strength_out) as strength_image:
+        strength_rgba = np.asarray(strength_image)
+    fully_transparent = strength_rgba[:, :, 3] == 0
+    check(
+        not fully_transparent.any() or not strength_rgba[fully_transparent][:, :3].any(),
+        f"strength output: alpha == 0 pixels retain RGB: {strength_out}",
+    )
+
+    # 9. batch run without an explicit output: cutouts land next to the inputs
     batch_inputs = run_dir / "batch_inputs"
     batch_inputs.mkdir()
     sources = (
@@ -481,7 +529,7 @@ def run_tests(args, first_abs: Path) -> Path:
             "name": "remove_background",
             "arguments": {"inputs": [str(path.resolve()) for path in batch_paths]},
         },
-        req_id=8,
+        req_id=10,
     )
     check(
         not resp["result"].get("isError"),
@@ -502,8 +550,8 @@ def run_tests(args, first_abs: Path) -> Path:
             f"batch output for {batch_path.name}",
         )
 
-    # 9. engine must now be loaded with an active device
-    resp = rpc("tools/call", {"name": "get_engine_status", "arguments": {}}, req_id=9)
+    # 10. engine must now be loaded with an active device
+    resp = rpc("tools/call", {"name": "get_engine_status", "arguments": {}}, req_id=11)
     check(
         not resp["result"].get("isError"),
         f"final get_engine_status failed: {json.dumps(resp)[:400]}",

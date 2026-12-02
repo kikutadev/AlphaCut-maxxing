@@ -16,6 +16,12 @@ use crate::Device;
 
 pub const SUPPORTED_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"];
 
+/// Lowest supported cutout strength: the softest possible edge blending.
+pub const MIN_STRENGTH: i8 = -100;
+
+/// Highest supported cutout strength: the hardest, most aggressive edge cut.
+pub const MAX_STRENGTH: i8 = 100;
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Job {
@@ -175,7 +181,29 @@ fn sinc(value: f64) -> f64 {
     }
 }
 
-pub(crate) fn compose(mut output: RgbaImage, alpha: &[f32], size: u32) -> RgbaImage {
+/// Re-maps a raw mask into the composited alpha according to the cutout strength:
+/// `0` keeps it unchanged, positive values raise contrast for crisper edges, and
+/// negative values lower it for a softer blend.
+pub fn adjust_mask(mask: f32, strength: i8) -> f32 {
+    let mask = mask.clamp(0.0, 1.0);
+    let s = strength.clamp(MIN_STRENGTH, MAX_STRENGTH);
+    if s == 0 {
+        return mask;
+    }
+    if s > 0 {
+        let t = f32::from(s) / 100.0;
+        let low = 0.55 * t;
+        let gamma = 1.0 + 1.5 * t;
+        ((mask - low) / (1.0 - low)).clamp(0.0, 1.0).powf(gamma)
+    } else {
+        let t = f32::from(-s) / 100.0;
+        let high = 1.0 - 0.55 * t;
+        let gamma = 1.0 / (1.0 + 1.5 * t);
+        (mask / high).clamp(0.0, 1.0).powf(gamma)
+    }
+}
+
+pub(crate) fn compose(mut output: RgbaImage, alpha: &[f32], size: u32, strength: i8) -> RgbaImage {
     let (width, height) = output.dimensions();
     let (horizontal, vertical) = (bilinear(width, size), bilinear(height, size));
     let size = size as usize;
@@ -184,7 +212,8 @@ pub(crate) fn compose(mut output: RgbaImage, alpha: &[f32], size: u32) -> RgbaIm
         for (pixel, &(x0, x1, fx)) in row.zip(&horizontal) {
             let top = alpha[y0 * size + x0] * (1.0 - fx) + alpha[y0 * size + x1] * fx;
             let bottom = alpha[y1 * size + x0] * (1.0 - fx) + alpha[y1 * size + x1] * fx;
-            let mask = (top * (1.0 - fy) + bottom * fy).clamp(0.0, 1.0);
+            let raw_mask = (top * (1.0 - fy) + bottom * fy).clamp(0.0, 1.0);
+            let mask = adjust_mask(raw_mask, strength);
             let out_alpha = (f32::from(pixel[3]) * mask).round() as u8;
             if out_alpha == 0 {
                 pixel.0 = [0, 0, 0, 0];
@@ -194,6 +223,36 @@ pub(crate) fn compose(mut output: RgbaImage, alpha: &[f32], size: u32) -> RgbaIm
         }
     }
     output
+}
+
+/// Bilinearly samples a `size * size` model mask into a row-major `width * height`
+/// grid using the same sampling as [`compose`]. Returns an empty vector when the
+/// dimensions are zero or `alpha` is too short.
+pub fn sample_mask_for_dimensions(alpha: &[f32], size: u32, width: u32, height: u32) -> Vec<f32> {
+    let plane = (size as usize).saturating_mul(size as usize);
+    if size == 0 || width == 0 || height == 0 || alpha.len() < plane {
+        return Vec::new();
+    }
+    let (horizontal, vertical) = (bilinear(width, size), bilinear(height, size));
+    let size = size as usize;
+    let mut sampled = vec![0.0; (width as usize).saturating_mul(height as usize)];
+    for (y, &(y0, y1, fy)) in vertical.iter().enumerate() {
+        let row = &mut sampled[y * width as usize..(y + 1) * width as usize];
+        for (value, &(x0, x1, fx)) in row.iter_mut().zip(&horizontal) {
+            let top = alpha[y0 * size + x0] * (1.0 - fx) + alpha[y0 * size + x1] * fx;
+            let bottom = alpha[y1 * size + x0] * (1.0 - fx) + alpha[y1 * size + x1] * fx;
+            *value = (top * (1.0 - fy) + bottom * fy).clamp(0.0, 1.0);
+        }
+    }
+    sampled
+}
+
+/// Quantizes mask values in `[0.0, 1.0]` into 16-bit integers for cache storage.
+pub fn quantize_mask_u16(alpha: &[f32]) -> Vec<u16> {
+    alpha
+        .iter()
+        .map(|&v| (v.clamp(0.0, 1.0) * 65535.0).round() as u16)
+        .collect()
 }
 
 fn bilinear(target: u32, source: u32) -> Vec<(usize, usize, f32)> {
@@ -284,6 +343,30 @@ pub(crate) fn save_png(
     unreachable!()
 }
 
+/// Recomposites the input image with a cached 16-bit `mask_size * mask_size` model
+/// mask, applies `strength`, and saves the result like a fresh cutout run.
+pub fn recompose_and_save_png(
+    input: &Path,
+    output: Option<&Path>,
+    mask_u16: &[u16],
+    mask_size: u32,
+    strength: i8,
+) -> Result<PathBuf> {
+    ensure!(
+        (MIN_STRENGTH..=MAX_STRENGTH).contains(&strength),
+        "Cutout strength must be between {MIN_STRENGTH} and {MAX_STRENGTH}"
+    );
+    ensure!(
+        mask_size > 0 && mask_u16.len() == (mask_size as usize).saturating_mul(mask_size as usize),
+        "Invalid cached model mask dimensions"
+    );
+    let input = std::path::absolute(input)?;
+    let (image, icc_profile) = load_image_with_icc(&input)?;
+    let alpha: Vec<f32> = mask_u16.iter().map(|&v| f32::from(v) / 65535.0).collect();
+    let rgba = compose(image.into_rgba8(), &alpha, mask_size, strength);
+    save_png(&input, output, &rgba, icc_profile.as_deref())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,15 +374,38 @@ mod tests {
     #[test]
     fn soft_alpha_preserves_transparency_and_rgb() {
         let image = RgbaImage::from_pixel(2, 1, image::Rgba([15, 75, 152, 128]));
-        let output = compose(image, &[0.25, 0.75, 0.25, 0.75], 2);
+        let output = compose(image, &[0.25, 0.75, 0.25, 0.75], 2, 0);
         assert_eq!(output.as_raw(), &[15, 75, 152, 32, 15, 75, 152, 96]);
     }
 
     #[test]
     fn zero_alpha_clears_background_rgb() {
         let image = RgbaImage::from_pixel(1, 1, image::Rgba([210, 140, 80, 255]));
-        let output = compose(image, &[0.0], 1);
+        let output = compose(image, &[0.0], 1, 0);
         assert_eq!(output.as_raw(), &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn adjust_mask_preserves_identity_endpoints_and_monotonicity() {
+        for value in [0.0, 0.2, 0.5, 0.8, 1.0] {
+            assert_eq!(adjust_mask(value, 0), value);
+        }
+        for strength in [-100, -50, 50, 100] {
+            assert_eq!(adjust_mask(0.0, strength), 0.0);
+            assert_eq!(adjust_mask(1.0, strength), 1.0);
+        }
+        assert!(adjust_mask(0.5, -50) > 0.5);
+        assert!(adjust_mask(0.5, 50) < 0.5);
+    }
+
+    #[test]
+    fn strength_controls_cutout_aggressiveness() {
+        let image = RgbaImage::from_pixel(1, 1, image::Rgba([20, 40, 60, 255]));
+        let soft = compose(image.clone(), &[0.5], 1, -50);
+        let default = compose(image.clone(), &[0.5], 1, 0);
+        let strong = compose(image.clone(), &[0.5], 1, 50);
+        assert!(soft.as_raw()[3] > default.as_raw()[3]);
+        assert!(default.as_raw()[3] > strong.as_raw()[3]);
     }
 
     #[test]

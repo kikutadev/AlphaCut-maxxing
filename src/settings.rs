@@ -40,6 +40,8 @@ pub struct AppSettings {
     pub model: Option<PathBuf>,
     /// Whether the flip ensemble is applied before averaging.
     pub flip_ensemble: bool,
+    /// Cutout strength applied when compositing (`-100` softest to `100` sharpest).
+    pub strength: i8,
     /// Preview background style.
     pub preview_bg: PreviewBackground,
     /// Preview comparison layout.
@@ -74,12 +76,16 @@ pub fn config_path() -> Option<PathBuf> {
 }
 
 /// Loads settings from `path`, falling back to the defaults for a missing or invalid
-/// file.
+/// file and clamping out-of-range values into their supported ranges.
 pub fn load_from(path: &Path) -> AppSettings {
-    fs::read_to_string(path)
+    let mut loaded: AppSettings = fs::read_to_string(path)
         .ok()
         .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    loaded.strength = loaded
+        .strength
+        .clamp(crate::MIN_STRENGTH, crate::MAX_STRENGTH);
+    loaded
 }
 
 /// Loads settings from the platform configuration path.
@@ -128,11 +134,23 @@ mod tests {
             backend: crate::Backend::Gpu,
             model: Some(PathBuf::from("models/isnet.fp16.onnx")),
             flip_ensemble: true,
+            strength: 35,
             preview_bg: PreviewBackground::Green,
             compare_mode: CompareMode::SplitSlider,
         };
         save_to(&path, &settings)?;
         assert_eq!(load_from(&path), settings);
+        Ok(())
+    }
+
+    #[test]
+    fn clamps_out_of_range_strength_values() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("settings.json");
+        fs::write(&path, r#"{"strength": 120}"#)?;
+        assert_eq!(load_from(&path).strength, 100);
+        fs::write(&path, r#"{"strength": -120}"#)?;
+        assert_eq!(load_from(&path).strength, -100);
         Ok(())
     }
 

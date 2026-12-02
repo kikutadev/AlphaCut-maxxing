@@ -1,11 +1,16 @@
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, Sender},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, Sender},
+    },
     thread,
 };
 
 use ben3_cutout::{
-    Backend, Config, Cutout, Engine, Job, SUPPORTED_EXTENSIONS, load_image, menu,
+    Backend, Config, CutOptions, Cutout, Engine, Job, MAX_STRENGTH, MIN_STRENGTH,
+    SUPPORTED_EXTENSIONS, adjust_mask, load_image, menu, quantize_mask_u16, recompose_and_save_png,
+    sample_mask_for_dimensions,
     settings::{self, AppSettings, CompareMode, PreviewBackground},
 };
 use eframe::egui::{self, Align, Color32, RichText, Sense, TextureHandle, Vec2};
@@ -43,31 +48,56 @@ struct Batch {
     /// `(row index, file)` pairs so a retry batch can target a single row.
     items: Vec<(usize, PathBuf)>,
     flip_ensemble: bool,
+    strength: i8,
+}
+
+/// One unit of work for the inference thread: a full cutout batch, or a cheap
+/// re-save of an already-computed mask at a new strength, which never re-runs
+/// inference.
+enum WorkerRequest {
+    Batch(Batch),
+    Resave {
+        index: usize,
+        input: PathBuf,
+        model_mask: Arc<[u16]>,
+        mask_size: u32,
+        strength: i8,
+    },
 }
 
 enum Event {
     Started(usize),
     Finished(usize, Box<Completed>),
     Failed(usize, String),
+    /// A re-save finished: the written output path and the strength used for it.
+    Resaved(usize, PathBuf, i8),
+    ResaveFailed(String),
     Done,
 }
 
 struct Completed {
     cutout: Cutout,
+    /// Thumbnails kept as CPU images; GPU textures are uploaded lazily for the
+    /// selected row only, see [`Studio::active_textures`].
     original: Option<egui::ColorImage>,
     transparent: Option<egui::ColorImage>,
+    /// Raw unpremultiplied <=960px thumbnail of the input, kept so the live
+    /// strength preview recomposites exactly like the full-size save.
+    original_rgba: Option<image::RgbaImage>,
+    /// Model mask resampled to the thumbnail's dimensions.
+    thumb_mask: Option<Vec<f32>>,
+    /// Full-resolution quantized model mask; re-saving reuses it instead of
+    /// running the model again.
+    model_mask: Arc<[u16]>,
+    mask_size: u32,
+    preview_strength: i8,
+    saved_strength: i8,
 }
 
 enum Status {
     Queued,
     Running,
-    Saved {
-        cutout: Cutout,
-        /// Thumbnails kept as CPU images; GPU textures are uploaded lazily for the
-        /// selected row only, see [`Studio::active_textures`].
-        original: Option<egui::ColorImage>,
-        transparent: Option<egui::ColorImage>,
-    },
+    Saved(Box<Completed>),
     Failed(String),
 }
 
@@ -89,7 +119,7 @@ struct Studio {
     busy: bool,
     settings: bool,
     notice: Option<(String, Color32)>,
-    worker: Sender<Batch>,
+    worker: Sender<WorkerRequest>,
     events: Receiver<Event>,
 }
 
@@ -105,7 +135,7 @@ pub fn run() -> eframe::Result {
             .with_inner_size([1024.0, 720.0])
             .with_min_inner_size([660.0, 510.0])
             .with_drag_and_drop(true)
-            .with_icon(std::sync::Arc::new(app_icon())),
+            .with_icon(Arc::new(app_icon())),
         ..Default::default()
     };
     eframe::run_native(
@@ -167,8 +197,9 @@ impl Studio {
             config: self.config.clone(),
             items,
             flip_ensemble: self.prefs.flip_ensemble,
+            strength: self.prefs.strength,
         };
-        self.busy = self.worker.send(batch).is_ok();
+        self.busy = self.worker.send(WorkerRequest::Batch(batch)).is_ok();
         if !self.busy {
             self.notice = Some((
                 "The inference worker stopped. Restart BEN3 Cutout.".to_owned(),
@@ -197,8 +228,9 @@ impl Studio {
             config: self.config.clone(),
             items: vec![(index, file)],
             flip_ensemble: self.prefs.flip_ensemble,
+            strength: self.prefs.strength,
         };
-        self.busy = self.worker.send(batch).is_ok();
+        self.busy = self.worker.send(WorkerRequest::Batch(batch)).is_ok();
         if !self.busy {
             self.notice = Some((
                 "The inference worker stopped. Restart BEN3 Cutout.".to_owned(),
@@ -220,17 +252,26 @@ impl Studio {
                     }
                     Event::Finished(index, completed) => {
                         if let Some(row) = self.rows.get_mut(index) {
-                            row.status = Status::Saved {
-                                cutout: completed.cutout,
-                                original: completed.original,
-                                transparent: completed.transparent,
-                            };
+                            row.status = Status::Saved(completed);
                         }
                     }
                     Event::Failed(index, error) => {
                         if let Some(row) = self.rows.get_mut(index) {
                             row.status = Status::Failed(error);
                         }
+                    }
+                    Event::Resaved(index, output, strength) => {
+                        if let Some(row) = self.rows.get_mut(index)
+                            && let Status::Saved(saved) = &mut row.status
+                        {
+                            saved.cutout.output = output;
+                            saved.saved_strength = strength;
+                        }
+                        self.notice = Some(("Saved adjusted PNG.".to_owned(), ACCENT));
+                    }
+                    Event::ResaveFailed(error) => {
+                        // The previously saved PNG and the row state stay untouched.
+                        self.notice = Some((error, ERROR));
                     }
                     Event::Done => self.busy = false,
                 },
@@ -297,6 +338,13 @@ impl Studio {
             {
                 self.save_prefs();
             }
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("Strength");
+                if strength_slider(ui, &mut self.prefs.strength) {
+                    self.save_prefs();
+                }
+            });
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 if ui
@@ -486,15 +534,26 @@ impl Studio {
                 });
             ui.add_space(8.0);
         }
+        let selected = self.selected;
+        // Live strength preview: when the slider moved since this row's preview was
+        // drawn, recomposite the stored <=960px pixels with the stored model mask (no
+        // model re-inference) and drop the GPU textures so they re-upload below
+        // on this same frame.
+        if let Status::Saved(saved) = &mut self.rows[selected].status
+            && saved.preview_strength != self.prefs.strength
+        {
+            saved.transparent = compose_preview_thumbnail(
+                saved.original_rgba.as_ref(),
+                saved.thumb_mask.as_deref(),
+                self.prefs.strength,
+            );
+            saved.preview_strength = self.prefs.strength;
+            self.active_textures = None;
+        }
         // Upload GPU textures for the selected row only, and only once per selection,
         // so the other rows keep their thumbnails in system memory instead of VRAM.
-        let selected = self.selected;
         let (original, transparent) = match &self.rows[selected].status {
-            Status::Saved {
-                original,
-                transparent,
-                ..
-            } => {
+            Status::Saved(saved) => {
                 if self
                     .active_textures
                     .as_ref()
@@ -502,14 +561,14 @@ impl Studio {
                 {
                     self.active_textures = Some((
                         selected,
-                        original.as_ref().map(|image| {
+                        saved.original.as_ref().map(|image| {
                             ctx.load_texture(
                                 "original",
                                 image.clone(),
                                 egui::TextureOptions::LINEAR,
                             )
                         }),
-                        transparent.as_ref().map(|image| {
+                        saved.transparent.as_ref().map(|image| {
                             ctx.load_texture("cutout", image.clone(), egui::TextureOptions::LINEAR)
                         }),
                     ));
@@ -528,8 +587,10 @@ impl Studio {
         ui.label(RichText::new(filename(&row.file)).color(MUTED));
         ui.add_space(6.0);
         let mut save_settings = false;
+        let mut resave_request: Option<WorkerRequest> = None;
         match &row.status {
-            Status::Saved { cutout, .. } => {
+            Status::Saved(saved) => {
+                let cutout = &saved.cutout;
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(format!("{} × {}", cutout.width, cutout.height));
                     ui.label(
@@ -572,12 +633,32 @@ impl Studio {
                     }
                 });
                 ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Strength").color(MUTED));
+                    if strength_slider(ui, &mut self.prefs.strength) {
+                        save_settings = true;
+                    }
+                    if self.prefs.strength != saved.saved_strength
+                        && ui
+                            .add_enabled(!self.busy, egui::Button::new("Save adjusted PNG"))
+                            .clicked()
+                    {
+                        resave_request = Some(WorkerRequest::Resave {
+                            index: selected,
+                            input: cutout.input.clone(),
+                            model_mask: Arc::clone(&saved.model_mask),
+                            mask_size: saved.mask_size,
+                            strength: self.prefs.strength,
+                        });
+                    }
+                });
+                ui.add_space(6.0);
                 let original_bg = if self.prefs.preview_bg == PreviewBackground::Dark {
                     PreviewBackground::Dark
                 } else {
                     PreviewBackground::Checkerboard
                 };
-                let preview_height = (ui.available_height() - 156.0).clamp(140.0, 440.0);
+                let preview_height = (ui.available_height() - 190.0).clamp(140.0, 420.0);
                 match self.prefs.compare_mode {
                     CompareMode::SideBySide => {
                         ui.columns(2, |columns| {
@@ -644,6 +725,19 @@ impl Studio {
         }
         if save_settings {
             self.save_prefs();
+            ctx.request_repaint();
+        }
+        if let Some(request) = resave_request {
+            self.busy = self.worker.send(request).is_ok();
+            if self.busy {
+                self.notice = None;
+                ctx.request_repaint();
+            } else {
+                self.notice = Some((
+                    "The inference worker stopped. Restart BEN3 Cutout.".to_owned(),
+                    ERROR,
+                ));
+            }
         }
     }
 }
@@ -712,68 +806,153 @@ impl eframe::App for Studio {
     }
 }
 
-fn process_batches(requests: Receiver<Batch>, updates: Sender<Event>, ctx: egui::Context) {
+/// Inference thread. [`WorkerRequest::Batch`] items run through the model and keep
+/// the full-resolution quantized mask, so a later [`WorkerRequest::Resave`] can
+/// rewrite the PNG at a new strength without re-running inference.
+fn process_batches(requests: Receiver<WorkerRequest>, updates: Sender<Event>, ctx: egui::Context) {
     let send = |event| {
         let connected = updates.send(event).is_ok();
         ctx.request_repaint();
         connected
     };
     let mut warm: Option<(Config, Engine)> = None;
-    for batch in requests {
-        let mut load_error = None;
-        for (index, input) in batch.items {
-            if !send(Event::Started(index)) {
-                return;
-            }
-            if warm
-                .as_ref()
-                .is_none_or(|(config, _)| config != &batch.config)
-                && load_error.is_none()
-            {
-                warm = None;
-                match Engine::open(batch.config.clone()) {
-                    Ok(engine) => warm = Some((batch.config.clone(), engine)),
-                    Err(error) => load_error = Some(format!("{error:#}")),
-                }
-            }
-            let event = if let Some((_, engine)) = warm.as_mut() {
-                let job = Job {
-                    input,
-                    output: None,
-                };
-                match engine.cut_with_options(&job, batch.flip_ensemble) {
-                    Ok(cutout) => {
-                        let original = thumbnail(&cutout.input);
-                        let transparent = thumbnail(&cutout.output);
-                        Event::Finished(
-                            index,
-                            Box::new(Completed {
-                                cutout,
-                                original,
-                                transparent,
-                            }),
-                        )
+    for request in requests {
+        match request {
+            WorkerRequest::Batch(batch) => {
+                let mut load_error = None;
+                for (index, input) in batch.items {
+                    if !send(Event::Started(index)) {
+                        return;
                     }
-                    Err(error) => Event::Failed(index, format!("{error:#}")),
+                    if warm
+                        .as_ref()
+                        .is_none_or(|(config, _)| config != &batch.config)
+                        && load_error.is_none()
+                    {
+                        warm = None;
+                        match Engine::open(batch.config.clone()) {
+                            Ok(engine) => warm = Some((batch.config.clone(), engine)),
+                            Err(error) => load_error = Some(format!("{error:#}")),
+                        }
+                    }
+                    let event = if let Some((_, engine)) = warm.as_mut() {
+                        let job = Job {
+                            input,
+                            output: None,
+                        };
+                        match engine.cut_with_mask(
+                            &job,
+                            CutOptions {
+                                flip_ensemble: batch.flip_ensemble,
+                                strength: batch.strength,
+                            },
+                        ) {
+                            Ok((cutout, alpha, mask_size)) => {
+                                let original_rgba = thumbnail_rgba(&cutout.input);
+                                let original = original_rgba.as_ref().map(color_image_from_rgba);
+                                let thumb_mask = original_rgba.as_ref().map(|rgba| {
+                                    sample_mask_for_dimensions(
+                                        &alpha,
+                                        mask_size,
+                                        rgba.width(),
+                                        rgba.height(),
+                                    )
+                                });
+                                let transparent = compose_preview_thumbnail(
+                                    original_rgba.as_ref(),
+                                    thumb_mask.as_deref(),
+                                    batch.strength,
+                                );
+                                let model_mask = Arc::from(quantize_mask_u16(&alpha));
+                                Event::Finished(
+                                    index,
+                                    Box::new(Completed {
+                                        cutout,
+                                        original,
+                                        transparent,
+                                        original_rgba,
+                                        thumb_mask,
+                                        model_mask,
+                                        mask_size,
+                                        preview_strength: batch.strength,
+                                        saved_strength: batch.strength,
+                                    }),
+                                )
+                            }
+                            Err(error) => Event::Failed(index, format!("{error:#}")),
+                        }
+                    } else {
+                        Event::Failed(index, load_error.clone().unwrap_or_default())
+                    };
+                    if !send(event) {
+                        return;
+                    }
                 }
-            } else {
-                Event::Failed(index, load_error.clone().unwrap_or_default())
-            };
-            if !send(event) {
-                return;
+                if !send(Event::Done) {
+                    return;
+                }
             }
-        }
-        if !send(Event::Done) {
-            return;
+            WorkerRequest::Resave {
+                index,
+                input,
+                model_mask,
+                mask_size,
+                strength,
+            } => {
+                let event =
+                    match recompose_and_save_png(&input, None, &model_mask, mask_size, strength) {
+                        Ok(output) => Event::Resaved(index, output, strength),
+                        Err(error) => Event::ResaveFailed(format!("{error:#}")),
+                    };
+                if !send(event) {
+                    return;
+                }
+                if !send(Event::Done) {
+                    return;
+                }
+            }
         }
     }
 }
 
-fn thumbnail(path: &Path) -> Option<egui::ColorImage> {
-    let image = load_image(path).ok()?.thumbnail(960, 960).into_rgba8();
-    Some(egui::ColorImage::from_rgba_unmultiplied(
+/// Decodes `path` and downscales it to at most 960px on the long side, keeping the
+/// raw unpremultiplied pixels so the live strength preview recomposites exactly
+/// like the full-size save.
+fn thumbnail_rgba(path: &Path) -> Option<image::RgbaImage> {
+    load_image(path)
+        .ok()
+        .map(|img| img.thumbnail(960, 960).into_rgba8())
+}
+
+fn color_image_from_rgba(image: &image::RgbaImage) -> egui::ColorImage {
+    egui::ColorImage::from_rgba_unmultiplied(
         [image.width() as usize, image.height() as usize],
         image.as_raw(),
+    )
+}
+
+/// Recomposites the thumbnail at `strength` from the raw input pixels and the model
+/// mask resampled to the thumbnail's size, matching the full-size compositor. The
+/// result stays a CPU image; the caller uploads it as a GPU texture only when shown.
+fn compose_preview_thumbnail(
+    original_rgba: Option<&image::RgbaImage>,
+    thumb_mask: Option<&[f32]>,
+    strength: i8,
+) -> Option<egui::ColorImage> {
+    let original = original_rgba?;
+    let mask = thumb_mask?;
+    let mut bytes = Vec::with_capacity(original.as_raw().len());
+    for (pixel, mask) in original.as_raw().as_chunks::<4>().0.iter().zip(mask) {
+        let alpha = (f32::from(pixel[3]) * adjust_mask(*mask, strength)).round() as u8;
+        if alpha == 0 {
+            bytes.extend_from_slice(&[0, 0, 0, 0]);
+        } else {
+            bytes.extend_from_slice(&[pixel[0], pixel[1], pixel[2], alpha]);
+        }
+    }
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        [original.width() as usize, original.height() as usize],
+        &bytes,
     ))
 }
 
@@ -1073,6 +1252,31 @@ fn primary_button(text: &str) -> egui::Button<'_> {
 
 fn primary(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add(primary_button(text))
+}
+
+/// Compact cutout-strength slider shared by the settings card and the results
+/// toolbar: `+n`/`-n` value formatting plus a small `Reset` back to `0`. Returns
+/// whether the value changed, so callers can persist it or recomposite the preview.
+fn strength_slider(ui: &mut egui::Ui, strength: &mut i8) -> bool {
+    let changed = ui
+        .add(
+            egui::Slider::new(strength, MIN_STRENGTH..=MAX_STRENGTH).custom_formatter(
+                |value, _| {
+                    let n = value.round() as i32;
+                    if n > 0 {
+                        format!("+{n}")
+                    } else {
+                        format!("{n}")
+                    }
+                },
+            ),
+        )
+        .changed();
+    if *strength != 0 && ui.button("Reset").clicked() {
+        *strength = 0;
+        return true;
+    }
+    changed
 }
 
 fn preview(

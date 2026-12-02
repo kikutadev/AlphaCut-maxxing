@@ -6,7 +6,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use ben3_cutout::{Backend, Config, Engine, Job};
+use ben3_cutout::{Backend, Config, CutOptions, Engine, Job};
 use clap::{Args, Parser, Subcommand};
 use serde_json::json;
 
@@ -51,6 +51,9 @@ enum Command {
         /// Run horizontal flip ensemble (2x inference) to refine tricky edges.
         #[arg(long)]
         flip_ensemble: bool,
+        /// Cutout strength from -100 (softer, preserves fine hair) to 100 (stronger, removes fringes).
+        #[arg(long, default_value_t = 0, allow_hyphen_values = true, value_parser = clap::value_parser!(i8).range(-100..=100))]
+        strength: i8,
     },
     /// Serve a local MCP tool over stdin and stdout.
     Mcp,
@@ -124,6 +127,7 @@ fn main() -> Result<()> {
             json,
             profile,
             flip_ensemble,
+            strength,
         } => {
             ensure!(
                 output.is_none() || inputs.len() == 1,
@@ -134,7 +138,11 @@ fn main() -> Result<()> {
                 input,
                 output: output.clone(),
             });
-            run_jobs(config, jobs, json, false, flip_ensemble)
+            let options = CutOptions {
+                flip_ensemble,
+                strength,
+            };
+            run_jobs(config, jobs, json, false, options)
         }
         Command::Mcp => mcp::serve(config),
         Command::Doctor { json } => doctor(config, json),
@@ -162,7 +170,7 @@ fn main() -> Result<()> {
             if jobs.is_empty() {
                 return Ok(());
             }
-            run_jobs(config, jobs, true, true, false)
+            run_jobs(config, jobs, true, true, CutOptions::default())
         }
     }
 }
@@ -279,13 +287,13 @@ fn run_jobs(
     jobs: impl IntoIterator<Item = Job>,
     json_lines: bool,
     flect: bool,
-    flip_ensemble: bool,
+    options: CutOptions,
 ) -> Result<()> {
     let mut engine = Engine::open(config)?;
     let mut failed = 0;
     let mut stdout = io::stdout().lock();
     for job in jobs {
-        match engine.cut_with_options(&job, flip_ensemble) {
+        match engine.cut_with_options(&job, options) {
             Ok(cutout) if json_lines => {
                 if flect {
                     writeln!(
@@ -351,4 +359,28 @@ fn run_jobs(
     }
     ensure!(flect || failed == 0, "{failed} image(s) failed");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cut_accepts_negative_strength() {
+        let cli = Cli::parse_from(["ben3-cutout", "cut", "--strength", "-50", "photo.jpg"]);
+        let Command::Cut {
+            inputs, strength, ..
+        } = cli.command
+        else {
+            panic!("expected cut command");
+        };
+        assert_eq!(strength, -50);
+        assert_eq!(inputs, [PathBuf::from("photo.jpg")]);
+    }
+
+    #[test]
+    fn cut_rejects_out_of_range_strength() {
+        let result = Cli::try_parse_from(["ben3-cutout", "cut", "--strength", "150", "photo.jpg"]);
+        assert!(result.is_err());
+    }
 }

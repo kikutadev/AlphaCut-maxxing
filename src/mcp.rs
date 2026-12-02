@@ -4,7 +4,7 @@ use std::{
 };
 
 use anyhow::{Result, ensure};
-use ben3_cutout::{Config, Engine, Job};
+use ben3_cutout::{Config, CutOptions, Engine, Job, MAX_STRENGTH, MIN_STRENGTH};
 use rmcp::{
     RoleServer, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -28,6 +28,11 @@ struct CutRequest {
         description = "Run horizontal flip ensemble (2x inference) for refined edges like hair or glass. Defaults to false."
     )]
     flip_ensemble: bool,
+    #[serde(default)]
+    #[schemars(
+        description = "Cutout strength from -100 (softer, preserves fine hair and semi-transparent edges) to 100 (stronger, trims faint background fringes). Defaults to 0."
+    )]
+    strength: i32,
 }
 
 struct CutoutServer {
@@ -142,6 +147,14 @@ fn cut_batch(
         inputs.iter().all(|path| is_safe_local_absolute(path)),
         "Input paths must be local absolute paths"
     );
+    ensure!(
+        (i32::from(MIN_STRENGTH)..=i32::from(MAX_STRENGTH)).contains(&request.strength),
+        "Cutout strength must be between {MIN_STRENGTH} and {MAX_STRENGTH}"
+    );
+    let options = CutOptions {
+        flip_ensemble: request.flip_ensemble,
+        strength: request.strength as i8,
+    };
     let mut engine = engine.lock().unwrap_or_else(|poisoned| {
         let mut guard = poisoned.into_inner();
         *guard = None;
@@ -160,7 +173,7 @@ fn cut_batch(
             input,
             output: output.clone(),
         };
-        match engine.cut_with_options(&job, request.flip_ensemble) {
+        match engine.cut_with_options(&job, options) {
             Ok(cutout) => {
                 succeeded += 1;
                 results.push(json!({"ok": true, "result": cutout}));

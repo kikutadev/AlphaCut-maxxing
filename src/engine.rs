@@ -131,6 +131,15 @@ impl Config {
     }
 }
 
+/// Options for a single cutout run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CutOptions {
+    /// Whether the flip ensemble is applied before averaging.
+    pub flip_ensemble: bool,
+    /// Cutout strength (`-100..=100`); `0` keeps the raw model mask.
+    pub strength: i8,
+}
+
 pub struct Engine {
     session: Session,
     size: u32,
@@ -190,25 +199,42 @@ impl Engine {
     }
 
     pub fn cut(&mut self, job: &Job) -> Result<Cutout> {
-        self.cut_with_options(job, false)
+        self.cut_with_options(job, CutOptions::default())
     }
 
-    pub fn cut_with_options(&mut self, job: &Job, flip_ensemble: bool) -> Result<Cutout> {
+    pub fn cut_with_options(&mut self, job: &Job, options: CutOptions) -> Result<Cutout> {
+        self.cut_with_mask(job, options)
+            .map(|(cutout, _, _)| cutout)
+    }
+
+    /// Runs inference for `job` and returns the composited cutout together with the
+    /// raw `size * size` model alpha and the model size it was produced at.
+    pub fn cut_with_mask(
+        &mut self,
+        job: &Job,
+        options: CutOptions,
+    ) -> Result<(Cutout, Vec<f32>, u32)> {
+        ensure!(
+            (crate::MIN_STRENGTH..=crate::MAX_STRENGTH).contains(&options.strength),
+            "Cutout strength must be between {} and {}",
+            crate::MIN_STRENGTH,
+            crate::MAX_STRENGTH
+        );
         let started = std::time::Instant::now();
         let input = std::path::absolute(&job.input)?;
         let (image, icc_profile) = load_image_with_icc(&input)?;
         let (width, height) = image.dimensions();
         let pixels = model_pixels(&image, self.size);
         let mut alpha = self.run_with_fallback(&pixels)?;
-        if flip_ensemble {
+        if options.flip_ensemble {
             let size = self.size as usize;
             let flipped_pixels = flip_nchw_horizontal(&pixels, size);
             let flipped_alpha = self.run_with_fallback(&flipped_pixels)?;
             alpha = average_flipped_alpha(&alpha, &flipped_alpha, size);
         }
-        let rgba = compose(image.into_rgba8(), &alpha, self.size);
+        let rgba = compose(image.into_rgba8(), &alpha, self.size, options.strength);
         let output = save_png(&input, job.output.as_deref(), &rgba, icc_profile.as_deref())?;
-        Ok(Cutout {
+        let cutout = Cutout {
             input,
             output,
             width,
@@ -216,7 +242,8 @@ impl Engine {
             device: self.device,
             elapsed_ms: started.elapsed().as_millis() as u64,
             fallback: self.fallback.clone(),
-        })
+        };
+        Ok((cutout, alpha, self.size))
     }
 
     fn run_with_fallback(&mut self, pixels: &[f32]) -> Result<Vec<f32>> {

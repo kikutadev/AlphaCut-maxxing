@@ -13,7 +13,8 @@ BEN3 Cutout は BEN3 モデルで画像の背景をローカルに透過させ�
 - プレビューの背景は `Checker` / `Dark` / `Light` / `Green` から切り替えられます。
 - 比較表示は左右に並べる `Side-by-side` と、ドラッグで境界を動かせる `Split Slider` の 2 種類です。
 - `2x flip ensemble` を有効にすると、左右反転させた入力で 2 回目の推論を行い、2 枚のマスクを平均します。髪の毛やグラスなどの細かいエッジが安定します。
-- 設定 (バックエンド、モデルパス、flip ensemble、プレビュー背景、比較モード) は `settings.json` に保存され、次回の起動でも引き継がれます。Windows は `%APPDATA%\BEN3 Cutout`、macOS は `~/Library/Application Support/BEN3 Cutout`、Linux は `$XDG_CONFIG_HOME/ben3-cutout` (既定は `~/.config/ben3-cutout`) に置かれます。
+- **Settings** とプレビューツールバーの **Strength** スライダーで、カットアウトの積極さを `-100` から `100` の範囲でリアルタイムに調整できます (既定は `0`、プラスは淡いフリンジを除去、マイナスは細かい髪や半透明の部分を保持)。モデル推論の再実行は不要で、**Save adjusted PNG** を押すとキャッシュしたマスクから新しいカットアウトを保存します。`strength` も `settings.json` に保存されます。
+- 設定 (バックエンド、モデルパス、flip ensemble、strength、プレビュー背景、比較モード) は `settings.json` に保存され、次回の起動でも引き継がれます。Windows は `%APPDATA%\BEN3 Cutout`、macOS は `~/Library/Application Support/BEN3 Cutout`、Linux は `$XDG_CONFIG_HOME/ben3-cutout` (既定は `~/.config/ben3-cutout`) に置かれます。
 - 出力は元画像の隣に `<名前>_cutout.png` として書き込まれ、同名があると ` (2)`, ` (3)` の連番が付きます。書き込みは一時ファイル経由のアトミック処理で、途中まで書かれた PNG が既存ファイルを置き換えることはありません。結果ビューには元の解像度と、各画像を処理したデバイスが表示されます。
 
 ### 右クリックメニュー / Quick Action
@@ -32,6 +33,7 @@ Windows (PowerShell) の例:
 .\ben3-cutout.exe cut --backend cpu --threads 8 photo.jpg -o photo-alpha.png
 .\ben3-cutout.exe cut --backend gpu --adapter 0 --json photo.jpg
 .\ben3-cutout.exe cut --flip-ensemble photo.jpg
+.\ben3-cutout.exe cut --strength 30 photo.jpg
 .\ben3-cutout.exe doctor --json
 .\ben3-cutout.exe menu install
 ```
@@ -44,7 +46,7 @@ macOS / Linux では次のように実行します。
 ./ben3-cutout menu install
 ```
 
-- `cut` は 1 枚以上の画像を受け付けます。`--backend` は `auto` (GPU を試し、失敗したら CPU へフォールバック) / `cpu` / `gpu`。`--adapter` は Windows の DirectML デバイス番号、`--threads` はスレッド数、`--flip-ensemble` で反転 2 パスを有効化、`--json` で入力ごとの JSON 結果、`--profile <prefix>` で ONNX Runtime のプロファイリングトレース、`-o` で単一入力の出力先 PNG を指定します。
+- `cut` は 1 枚以上の画像を受け付けます。`--backend` は `auto` (GPU を試し、失敗したら CPU へフォールバック) / `cpu` / `gpu`。`--adapter` は Windows の DirectML デバイス番号、`--threads` はスレッド数、`--flip-ensemble` で反転 2 パスを有効化、`--strength <-100..100>` でカットアウトの積極さを調整 (既定は `0`、プラスは淡いフリンジを除去、マイナスは細かい髪や半透明の部分を保持)、`--json` で入力ごとの JSON 結果、`--profile <prefix>` で ONNX Runtime のプロファイリングトレース、`-o` で単一入力の出力先 PNG を指定します。
 - `doctor` は解決済みのモデルパス、ランタイムライブラリ、要求したバックエンド、アクティブなデバイス、GPU フォールバックの有無などを表示します。`--json` で同じ内容を JSON として出力します。
 - `menu install` は現在のユーザー向けに右クリック連携を登録します (既定では CLI の隣にあるデスクトップ実行ファイルを使い、`--desktop <path>` で変更できます)。`menu uninstall` で解除、`menu status` で状態を表示します。
 
@@ -52,7 +54,7 @@ macOS / Linux では次のように実行します。
 
 `ben3-cutout mcp` は同じエンジンを Model Context Protocol (stdio) 経由で AI クライアントに提供します。
 
-- `remove_background` は `inputs` (絶対パスの画像 1 から 64 枚)、省略可能な `output` (1 入力のときだけ指定できる新規 `.png` の絶対パス)、省略可能な `flip_ensemble` を受け付け、画像ごとの成否、出力パス、解像度、デバイスを返します。元画像は保持されます。
+- `remove_background` は `inputs` (絶対パスの画像 1 から 64 枚)、省略可能な `output` (1 入力のときだけ指定できる新規 `.png` の絶対パス)、省略可能な `flip_ensemble`、省略可能な `strength` (整数、`-100` から `100`、既定は `0`) を受け付け、画像ごとの成否、出力パス、解像度、デバイスを返します。元画像は保持されます。
 - `get_engine_status` は解決済みのモデル、ランタイムライブラリ、アクティブなバックエンドとデバイスを返し、実行前に環境を確認できます。最初の `remove_background` 呼び出しがセッションを初期化するまで、`active_device` は `null` (`engine_loaded: false`) です。
 - MCP プロセスを起動したままにしておくと、読み込み済みのモデルを次回の呼び出しでも再利用します。Server は起動したユーザーと同じファイルシステム権限で動作します。
 

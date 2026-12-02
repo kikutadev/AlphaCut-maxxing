@@ -1,0 +1,8 @@
+/target/
+/dist/
+/.export-venv/
+__pycache__/
+*.onnx
+*.onnx.data
+*.safetensors
+*.pth

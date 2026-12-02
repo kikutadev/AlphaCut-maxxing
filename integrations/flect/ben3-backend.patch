@@ -1,0 +1,70 @@
+--- a/src/App/Image/Matte.cs
++++ b/src/App/Image/Matte.cs
+@@ -43,7 +43,17 @@
+     {
+         if (items.Count == 0) return new BatchResult([]);
+ 
+-        await EnsureEnvironmentAsync(progress, token).ConfigureAwait(false);
++        var ben3 = Environment.GetEnvironmentVariable("FLECT_BEN3_EXE");
++        var useBen3 = !string.IsNullOrWhiteSpace(ben3);
++        if (useBen3)
++        {
++            if (!Path.IsPathFullyQualified(ben3!) || !File.Exists(ben3))
++                throw new FileNotFoundException("FLECT_BEN3_EXE must point to ben3-cutout.exe.", ben3);
++        }
++        else
++        {
++            await EnsureEnvironmentAsync(progress, token).ConfigureAwait(false);
++        }
+ 
+         var manifest = Path.Combine(Path.GetTempPath(), $"{Branding.Name}-bg-{Guid.NewGuid():N}.json");
+         try
+@@ -52,7 +62,7 @@
+             var json = JsonSerializer.Serialize(payload);
+             await File.WriteAllTextAsync(manifest, json, token).ConfigureAwait(false);
+ 
+-            Directory.CreateDirectory(ModelsDir);
++            if (!useBen3) Directory.CreateDirectory(ModelsDir);
+ 
+             progress.Status(Loc.T("msg.removingBackground"));
+             progress.Step(0, items.Count);
+@@ -88,9 +98,17 @@
+             PythonRunResult result;
+             try
+             {
+-                result = await Flect.External.Python.RunProcessAsync(EnvPython,
+-                    [ToolScript, "--manifest", manifest, "--model", "u2net"], token, OnLine,
+-                    new Dictionary<string, string> { ["U2NET_HOME"] = ModelsDir }).ConfigureAwait(false);
++                if (useBen3)
++                {
++                    result = await Flect.External.Python.RunProcessAsync(ben3!,
++                        ["flect", "--manifest", manifest], token, OnLine).ConfigureAwait(false);
++                }
++                else
++                {
++                    result = await Flect.External.Python.RunProcessAsync(EnvPython,
++                        [ToolScript, "--manifest", manifest, "--model", "u2net"], token, OnLine,
++                        new Dictionary<string, string> { ["U2NET_HOME"] = ModelsDir }).ConfigureAwait(false);
++                }
+             }
+             catch (OperationCanceledException)
+             {
+@@ -105,7 +123,8 @@
+             }
+             catch (Exception ex)
+             {
+-                throw new InvalidOperationException($"{Loc.T("msg.bgPythonFailed")}: {ex.Message}", ex);
++                var engine = useBen3 ? "BEN3 Cutout" : Loc.T("msg.bgPythonFailed");
++                throw new InvalidOperationException($"{engine}: {ex.Message}", ex);
+             }
+ 
+             foreach (var line in Flect.External.Python.Lines(result.Error)) progress.Info(line);
+@@ -115,7 +134,7 @@
+                 var detail = string.Join(Environment.NewLine, Flect.External.Python.Lines(result.Error).Take(5));
+                 throw new InvalidOperationException(
+                     string.IsNullOrWhiteSpace(detail)
+-                        ? $"rembg process exited with code {result.ExitCode}"
++                        ? $"{(useBen3 ? "BEN3 Cutout" : "rembg")} exited with code {result.ExitCode}"
+                         : detail);
+             }
+ 

@@ -1,0 +1,135 @@
+{
+  "scope": "released CLI end-to-end vs Python MLX end-to-end reference; no Rust MLX timing; 1 first + 3 warm repetitions per image; no flip ensemble, strength 0",
+  "images": [
+    "person.png",
+    "cat.png"
+  ],
+  "onnx": {
+    "gpu": {
+      "wall_seconds": 39.19248262513429,
+      "timings_ms": [
+        4454,
+        1347,
+        1328,
+        1279,
+        1209,
+        1087,
+        1099,
+        1067
+      ],
+      "devices": [
+        "coreml"
+      ],
+      "fallbacks": [],
+      "time_l": "       39.18 real        39.02 user         2.59 sys\n          5390385152  maximum resident set size\n                   0  average shared memory size\n                   0  average unshared data size\n                   0  average unshared stack size\n              503963  page reclaims\n               32872  page faults\n                   0  swaps\n                   0  block input operations\n                   0  block output operations\n                   0  messages sent\n                   0  messages received\n                   0  signals received\n                 200  voluntary context switches\n               24266  involuntary context switches\n        476136648026  instructions retired\n        131000595569  cycles elapsed\n          7637669312  peak memory footprint\n"
+    },
+    "cpu": {
+      "wall_seconds": 54.86386637482792,
+      "timings_ms": [
+        6790,
+        6519,
+        6908,
+        6896,
+        6761,
+        6764,
+        6919,
+        6942
+      ],
+      "devices": [
+        "cpu"
+      ],
+      "fallbacks": [],
+      "time_l": "       54.85 real       247.79 user         2.63 sys\n          4445650944  maximum resident set size\n                   0  average shared memory size\n                   0  average unshared data size\n                   0  average unshared stack size\n              296358  page reclaims\n                  23  page faults\n                   0  swaps\n                   0  block input operations\n                   0  block output operations\n                   0  messages sent\n                   0  messages received\n                   0  signals received\n                  59  voluntary context switches\n              320743  involuntary context switches\n       3245807224861  instructions retired\n        760868272947  cycles elapsed\n          4414885920  peak memory footprint\n"
+    }
+  },
+  "mlx": {
+    "fp32": {
+      "load_seconds": 0.07692983280867338,
+      "timings_ms": [
+        716.3621671497822,
+        624.6039592660964,
+        640.5147081241012,
+        628.484208136797,
+        630.6685828603804,
+        640.7180419191718,
+        616.864750161767,
+        619.5051250979304
+      ],
+      "allocator_peak_bytes": 3360949228,
+      "metrics": [
+        {
+          "image": "person.png",
+          "reference": "gpu",
+          "alpha_mae": 2.221626345999539e-05,
+          "alpha_max": 0.035294145345687866,
+          "iou": 0.9999394255115516
+        },
+        {
+          "image": "person.png",
+          "reference": "cpu",
+          "alpha_mae": 2.223328556283377e-05,
+          "alpha_max": 0.035294145345687866,
+          "iou": 0.9999394255115516
+        },
+        {
+          "image": "cat.png",
+          "reference": "gpu",
+          "alpha_mae": 8.066533337114379e-05,
+          "alpha_max": 0.10196077823638916,
+          "iou": 0.9997875811099488
+        },
+        {
+          "image": "cat.png",
+          "reference": "cpu",
+          "alpha_mae": 8.067384624155238e-05,
+          "alpha_max": 0.10196077823638916,
+          "iou": 0.9997875811099488
+        }
+      ]
+    },
+    "fp16": {
+      "load_seconds": 0.04415337508544326,
+      "timings_ms": [
+        538.4970833547413,
+        489.38237503170967,
+        502.20433296635747,
+        496.2738328613341,
+        489.1259581781924,
+        475.37437500432134,
+        483.92433300614357,
+        443.24487494304776
+      ],
+      "allocator_peak_bytes": 1680603984,
+      "metrics": [
+        {
+          "image": "person.png",
+          "reference": "gpu",
+          "alpha_mae": 3.2309537346009165e-05,
+          "alpha_max": 0.04313728213310242,
+          "iou": 0.9999111610045267
+        },
+        {
+          "image": "person.png",
+          "reference": "cpu",
+          "alpha_mae": 3.2309537346009165e-05,
+          "alpha_max": 0.04313728213310242,
+          "iou": 0.9999111610045267
+        },
+        {
+          "image": "cat.png",
+          "reference": "gpu",
+          "alpha_mae": 8.805657125776634e-05,
+          "alpha_max": 0.09019607305526733,
+          "iou": 0.9997915848369953
+        },
+        {
+          "image": "cat.png",
+          "reference": "cpu",
+          "alpha_mae": 8.807359699858353e-05,
+          "alpha_max": 0.09019607305526733,
+          "iou": 0.9997915848369953
+        }
+      ]
+    }
+  }
+}

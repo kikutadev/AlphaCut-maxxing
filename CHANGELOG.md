@@ -4,6 +4,10 @@ All notable changes to AlphaCut-maxxing are documented here. Follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the default pinned `StudioYebisu-ship-it/AlphaCut-maxxing-ONNX` auto-download mirror (`ben3-1024.onnx`, `431,653,403` bytes) to the CoreML-compatible `selected-v2` export.
+
 ### Fixed
 
 - The selected-mask-head export now reshapes each gathered head weight and bias to its per-head shape, so the CoreML EP no longer fails the final `Conv` with `X num_dims does not match W num_dims` on macOS. The graph's `COREML_CACHE_KEY` changes with it, so CoreML programs compiled from the earlier graph are not reused. Existing `ben3-*.onnx` exports must be removed and re-exported with `tools/prepare-model.sh` / `tools/prepare-model.ps1` to pick up the fix.

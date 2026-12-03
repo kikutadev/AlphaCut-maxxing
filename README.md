@@ -67,7 +67,7 @@ Serves the engine over Model Context Protocol on stdio. Keep the process running
 | Platform | Status | CPU | GPU | Native runtime |
 | --- | --- | --- | --- | --- |
 | Windows x64 | Verified on hardware | Yes | DirectML | `onnxruntime.dll` + `DirectML.dll` via `tools/install-runtime.ps1` (Windows ML 2.6.93, ONNX Runtime 1.30.1) |
-| macOS Apple Silicon (arm64) | Implementation and CI ready, hardware validation pending | Yes | CoreML | `libonnxruntime.dylib` via `tools/install-runtime-macos.sh` (ONNX Runtime 1.31.1, macOS 14+ / `minos 14.0.0`) |
+| macOS Apple Silicon (arm64) | Verified on Apple M3 Pro (CoreML + CPU) | Yes | CoreML | `libonnxruntime.dylib` via `tools/install-runtime-macos.sh` (ONNX Runtime 1.31.1, macOS 14+ / `minos 14.0.0`) |
 | macOS Intel (x86_64) | Runs with system runtime | Yes | Not available | Homebrew `onnxruntime` via `ALPHACUT_ORT` |
 | Linux x64 release / arm64 source build | First-class (`x64` tarball on `ubuntu-latest`, glibc 2.34+, GUI, CLI, MCP, menus) | Yes | NVIDIA CUDA EP via `ALPHACUT_ORT` (API 30+) | Bundled MIT ONNX Runtime 1.31.1 CPU (`libonnxruntime.so` + `libonnxruntime_providers_shared.so`), restaged by `install-runtime-linux.sh` |
 
@@ -153,7 +153,7 @@ Run `./tools/install-runtime-linux.sh` to stage the MIT CPU runtime, or point `A
 
 ## Model preparation and resolution order
 
-By default, `alphacut download-model`, `alphacut cut` (unless `--no-download`) and `alphacut-desktop` (on Download button click or first batch) download the prebuilt selected-head `ben3-1024.onnx` (`431,652,737` bytes) unauthenticated via system `curl` from [AlphaCut-maxxing-ONNX](https://huggingface.co/StudioYebisu-ship-it/AlphaCut-maxxing-ONNX) at a pinned commit, verify its SHA-256 checksum, save without clobbering to `<user_data>/model/ben3-1024.onnx`, and stage both MIT (`BEN3-MIT.txt`) and Meta DINOv3 (`DINOv3.md`) license notices beside it.
+By default, `alphacut download-model`, `alphacut cut` (unless `--no-download`) and `alphacut-desktop` (on Download button click or first batch) download the CoreML-compatible `selected-v2` export of `ben3-1024.onnx` (`431,653,403` bytes) unauthenticated via system `curl` from [AlphaCut-maxxing-ONNX](https://huggingface.co/StudioYebisu-ship-it/AlphaCut-maxxing-ONNX) at a pinned commit, verify its SHA-256 checksum, save without clobbering to `<user_data>/model/ben3-1024.onnx`, and stage both MIT (`BEN3-MIT.txt`) and Meta DINOv3 (`DINOv3.md`) license notices beside it.
 
 To reproduce or customize the ONNX export from source instead, `tools/prepare-model.ps1` (Windows) and `tools/prepare-model.sh` (macOS/Linux) download the pinned [BEN3 safetensors checkpoint](https://huggingface.co/StudioYebisu-ship-it/BEN3-safetensors-ComfyUI/tree/daa332318560b94800483f8670cbaf0c5dd1c4e9) and [ComfyUI-BEN3](https://github.com/yebisu0529-ship-it/ComfyUI-BEN3/tree/cfce04a13e61694af02745df5314a39ccf09498f) `ben3_runtime.py`, verify both SHA-256 checksums, create a uv-managed Python 3.13 environment with pinned dependencies, and run `tools/export_ben3.py` to write `dist/model/ben3-1024.onnx` by default. Use `--size 512|768|1024` for input size and `--weights`, `--reference` and `--output` for local files; because automatic discovery looks for `ben3-1024.onnx`, pass `--model`, set `ALPHACUT_MODEL`, or select the file in Settings when using custom 512px or 768px exports.
 
@@ -226,3 +226,8 @@ Licensing and redistribution notices:
 - **Code and patches** are [MIT](LICENSE) for this repository and [Apache 2.0](licenses/Flect-Apache-2.0.txt) for the Flect patch.
 - **BEN3 / DINOv3 models** require [licenses/BEN3-MIT.txt](licenses/BEN3-MIT.txt) and the separate DINOv3 license ([licenses/DINOv3.md](licenses/DINOv3.md)) with distributed weights and ONNX derivatives.
 - **Runtimes and notices** require `Windows-ML-LICENSE.txt` and `Windows-ML-ThirdPartyNotices.txt` under Microsoft's separate redistributable terms (`tools/package-windows.ps1 -WithRuntime`), `ONNXRuntime-LICENSE.txt` and `ONNXRuntime-ThirdPartyNotices.txt` from the macOS/Linux runtime installers, and [licenses/THIRD-PARTY-NOTICES.md](licenses/THIRD-PARTY-NOTICES.md) (bundled in every release archive covering embedded fonts, direct Rust crates, model, integration and runtime notices).
+
+## Contributors
+
+- [@penta2himajin](https://github.com/penta2himajin) (Kenya Nara) ran Apple Silicon M3 Pro hardware validation, fixed the CoreML `selected-head` weight rank (#3 / #5), and set `PreferCPU` so macOS CPU runs avoid accidental CoreML partitions (#4 / #6).
+- [@Tamanekokko](https://github.com/Tamanekokko) (TamaneKanna) reported the missing `sync_all()` durability step in `settings.rs` (#7) and the non-numeric Windows SDK directory sort order in `build.rs` (#8).

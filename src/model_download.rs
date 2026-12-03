@@ -16,14 +16,14 @@ use anyhow::{Context, Result, bail, ensure};
 use crate::engine::{env_non_empty, user_data_dir};
 
 /// Pinned unauthenticated Hugging Face URL for the selected-head BEN3 1024px model.
-pub const DEFAULT_MODEL_URL: &str = "https://huggingface.co/StudioYebisu-ship-it/AlphaCut-maxxing-ONNX/resolve/40fdb4e3df970f7edf83adb0ad105c4ecadfed3d/ben3-1024.onnx";
+pub const DEFAULT_MODEL_URL: &str = "https://huggingface.co/StudioYebisu-ship-it/AlphaCut-maxxing-ONNX/resolve/4b95dcdb51caeb3fe01eab35a1a69029bf9a0ccc/ben3-1024.onnx";
 
 /// Expected lowercase hex SHA-256 digest of `DEFAULT_MODEL_URL`.
 pub const DEFAULT_MODEL_SHA256: &str =
-    "1ea0c63b0fbf289023351825e7dae32a29a6b1ecbbb0f5bb70c4464974d1d490";
+    "015cdaa68d4c49b190b8fa8746a10f49229f5ea4b2e6eea539b42bd79d9ee9f6";
 
 /// Expected byte size of `DEFAULT_MODEL_URL`.
-pub const DEFAULT_MODEL_BYTES: u64 = 431_652_737;
+pub const DEFAULT_MODEL_BYTES: u64 = 431_653_403;
 
 const BEN3_MIT_LICENSE: &str = include_str!("../licenses/BEN3-MIT.txt");
 const DINOV3_LICENSE: &str = include_str!("../licenses/DINOv3.md");

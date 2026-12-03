@@ -69,7 +69,7 @@ macOS / Linux では `./alphacut` を同じサブコマンドで実行します�
 | プラットフォーム | 状態 | CPU | GPU | ネイティブランタイム |
 | --- | --- | --- | --- | --- |
 | Windows x64 | 実機で検証済み | 対応 | DirectML | `tools/install-runtime.ps1` が配置する `onnxruntime.dll` + `DirectML.dll` (Windows ML 2.6.93、ONNX Runtime 1.30.1) |
-| macOS Apple Silicon (arm64) | 実装と CI ビルド済み、実機検証は未実施 | 対応 | CoreML | `tools/install-runtime-macos.sh` が配置する `libonnxruntime.dylib` (ONNX Runtime 1.31.1、macOS 14+ / `minos 14.0.0`) |
+| macOS Apple Silicon (arm64) | Apple M3 Pro 実機で検証済み (CoreML + CPU) | 対応 | CoreML | `tools/install-runtime-macos.sh` が配置する `libonnxruntime.dylib` (ONNX Runtime 1.31.1、macOS 14+ / `minos 14.0.0`) |
 | macOS Intel (x86_64) | システムのランタイムで動作 | 対応 | 非対応 | Homebrew `onnxruntime` を `ALPHACUT_ORT` で指定 |
 | Linux x64 リリース / arm64 ソースビルド | ファーストクラス対応 (`ubuntu-latest` 上でビルドした `x64` tarball、glibc 2.34 以上、GUI / CLI / MCP、メニュー連携) | 対応 | NVIDIA CUDA EP (`ALPHACUT_ORT` で API 30 以上を指定) | 同梱の MIT ONNX Runtime 1.31.1 CPU (`libonnxruntime.so` + `libonnxruntime_providers_shared.so`)、`install-runtime-linux.sh` で再配置 |
 
@@ -155,7 +155,7 @@ MIT CPU ランタイムは `./tools/install-runtime-linux.sh` で配置でき、
 
 ## モデルの用意と探索順序
 
-既定では、`alphacut download-model`、`alphacut cut` (`--no-download` 指定時を除く)、`alphacut-desktop` (ダウンロードボタン押下時または初回バッチ実行時) がピン留め済みの [AlphaCut-maxxing-ONNX](https://huggingface.co/StudioYebisu-ship-it/AlphaCut-maxxing-ONNX) から認証なしで selected-head `ben3-1024.onnx` (`431,652,737` バイト) を取得し、SHA-256 を検証して `<user_data>/model/ben3-1024.onnx` に非上書きコミットするとともに MIT (`BEN3-MIT.txt`) と Meta DINOv3 (`DINOv3.md`) のライセンスファイルを隣に配置します。
+既定では、`alphacut download-model`、`alphacut cut` (`--no-download` 指定時を除く)、`alphacut-desktop` (ダウンロードボタン押下時または初回バッチ実行時) が CoreML 対応の `selected-v2` 版 `ben3-1024.onnx` (`431,653,403` バイト) をピン留め済みの [AlphaCut-maxxing-ONNX](https://huggingface.co/StudioYebisu-ship-it/AlphaCut-maxxing-ONNX) から認証なしで取得し、SHA-256 を検証して `<user_data>/model/ben3-1024.onnx` に非上書きコミットするとともに MIT (`BEN3-MIT.txt`) と Meta DINOv3 (`DINOv3.md`) のライセンスファイルを隣に配置します。
 
 ソースから ONNX 変換を再現・変更したい場合は、`tools/prepare-model.ps1` (Windows) と `tools/prepare-model.sh` (macOS / Linux) を使ってピン留めした [BEN3 safetensors チェックポイント](https://huggingface.co/StudioYebisu-ship-it/BEN3-safetensors-ComfyUI/tree/daa332318560b94800483f8670cbaf0c5dd1c4e9) と [ComfyUI-BEN3](https://github.com/yebisu0529-ship-it/ComfyUI-BEN3/tree/cfce04a13e61694af02745df5314a39ccf09498f) の `ben3_runtime.py` を取得し、`uv` 管理の Python 3.13 環境で `tools/export_ben3.py` から `dist/model/ben3-1024.onnx` を生成できます。`--size 512|768|1024` で入力サイズを選び、`--weights` / `--reference` / `--output` でローカルファイルを再利用できます (自動探索は `ben3-1024.onnx` を探すため、`512` や `768` のカスタムモデルを使う場合は `--model`、`ALPHACUT_MODEL`、またはデスクトップ **Settings** で指定してください)。
 
@@ -228,3 +228,8 @@ IoU はアルファ 0.5 を閾値とした一致率です。GPU は Windows Dire
 - **コードとパッチ** は本リポジトリが [MIT](LICENSE)、Flect パッチが [Apache 2.0](licenses/Flect-Apache-2.0.txt) です。
 - **BEN3 / DINOv3 モデル** の配布物と ONNX 派生物には [licenses/BEN3-MIT.txt](licenses/BEN3-MIT.txt) と別個ライセンスの [licenses/DINOv3.md](licenses/DINOv3.md) を添えてください。
 - **ランタイムと通知** は Microsoft の別個再頒布条件 (`tools/package-windows.ps1 -WithRuntime`) に基づく `Windows-ML-LICENSE.txt` / `Windows-ML-ThirdPartyNotices.txt`、macOS / Linux ランタイム導入スクリプトが配置する `ONNXRuntime-LICENSE.txt` / `ONNXRuntime-ThirdPartyNotices.txt`、および全リリースパッケージ同梱の [licenses/THIRD-PARTY-NOTICES.md](licenses/THIRD-PARTY-NOTICES.md) (埋め込みフォント・直接依存 Rust クレート・モデル / 連携 / ランタイム通知を集約) を保持してください。
+
+## コントリビューター
+
+- [@penta2himajin](https://github.com/penta2himajin) (Kenya Nara) さんには、Apple M3 Pro 実機での検証、CoreML 版 `selected-head` 重みランク修正 (#3 / #5)、および macOS CPU セッションの `PreferCPU` 指定 (#4 / #6) を提供いただきました。
+- [@Tamanekokko](https://github.com/Tamanekokko) (TamaneKanna) さんには、`settings.rs` での `sync_all()` 呼び出し不足の指摘 (#7) と `build.rs` の Windows SDK バージョン数値ソート修正 (#8) の提案をいただきました。

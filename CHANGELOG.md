@@ -8,6 +8,8 @@ All notable changes to AlphaCut-maxxing are documented here. Follows [Keep a Cha
 
 - The selected-mask-head export now reshapes each gathered head weight and bias to its per-head shape, so the CoreML EP no longer fails the final `Conv` with `X num_dims does not match W num_dims` on macOS. The graph's `COREML_CACHE_KEY` changes with it, so CoreML programs compiled from the earlier graph are not reused. Existing `ben3-*.onnx` exports must be removed and re-exported with `tools/prepare-model.sh` / `tools/prepare-model.ps1` to pick up the fix.
 - `--backend cpu` and the CPU session that `--backend auto` falls back to now set ONNX Runtime's automatic device policy to `PreferCPU`. On macOS they previously ran most of the graph as automatically registered CoreML partitions (74 per image), which peaked at about 27 GB per process and made `tools/check_parity.py` reject the CPU trace.
+- `settings.rs` now calls `sync_all()` before atomically replacing `settings.json` (#7).
+- `build.rs` now sorts Windows SDK version directories by parsed numeric version components instead of lexicographic path order (#8).
 
 ## [0.1.0]
 

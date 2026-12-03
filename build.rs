@@ -13,7 +13,7 @@
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
@@ -104,7 +104,7 @@ fn find_on_path(executable: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-/// Returns the `rc.exe` from the highest sorted Windows SDK version directory.
+/// Returns the `rc.exe` path from the newest numeric Windows SDK version directory.
 fn newest_windows_kit_rc() -> Option<PathBuf> {
     let kits_bin = PathBuf::from(r"C:\Program Files (x86)\Windows Kits\10\bin");
     let mut versions: Vec<PathBuf> = fs::read_dir(&kits_bin)
@@ -113,8 +113,20 @@ fn newest_windows_kit_rc() -> Option<PathBuf> {
         .map(|entry| entry.path())
         .filter(|directory| directory.join("x64").join("rc.exe").is_file())
         .collect();
-    versions.sort();
+    versions.sort_by_key(|directory| (parse_sdk_version(directory), directory.clone()));
     versions
         .pop()
         .map(|directory| directory.join("x64").join("rc.exe"))
+}
+
+/// Parses dotted numeric Windows SDK directory names (`10.0.22621.0`) for sorting.
+fn parse_sdk_version(path: &Path) -> Option<Vec<u32>> {
+    let name = path.file_name()?.to_str()?;
+    if name.is_empty() {
+        return None;
+    }
+    name.split('.')
+        .map(str::parse::<u32>)
+        .collect::<Result<Vec<_>, _>>()
+        .ok()
 }

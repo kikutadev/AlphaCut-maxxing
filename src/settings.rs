@@ -111,6 +111,10 @@ pub fn save_to(path: &Path, settings: &AppSettings) -> Result<()> {
         .context("Failed to serialize settings")?;
     temporary.flush().context("Failed to flush settings")?;
     temporary
+        .as_file()
+        .sync_all()
+        .context("Failed to sync settings")?;
+    temporary
         .persist(path)
         .context("Failed to replace the settings file")?;
     Ok(())

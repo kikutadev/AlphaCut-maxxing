@@ -1,0 +1,502 @@
+{
+  "scope": "Apple M1 Max 32GB, ORT 1.31.1 released v0.1.0 binary for initial variants, source-built same upstream Rust CLI plus temporary runtime setting overrides for neg-lowprec, neg-defaultspec, neg-recheck. Same two locally generated 1280x720 inputs, 3 repeats/image (CPU reference 2), exclude first per image from warm median. Timing and profiling separate, sequential non-randomized runs on shared Mac. Existing compiled Core ML cache used where available. CPU reference original model, PNG alpha differences in 8-bit. Raw FP32 alpha check separately uses three images. Rejected variants not claimed as improvements.",
+  "cases": {
+    "baseline": {
+      "case": "baseline",
+      "backend": "gpu",
+      "model_sha256": "015cdaa68d4c49b190b8fa8746a10f49229f5ea4b2e6eea539b42bd79d9ee9f6",
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6"
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0"
+        }
+      ],
+      "timings_ms": [
+        2001,
+        1378,
+        1353,
+        1298,
+        1184,
+        1149
+      ],
+      "warm_median_ms": 1268.5,
+      "wall_seconds": 35.74940441688523,
+      "non_cut_wall_ms": 27386.404416885227,
+      "peak_footprint_bytes": 7639405920,
+      "max_rss_bytes": 5392089088,
+      "quality": [
+        {
+          "image": "person.png",
+          "mae_8bit": 4.340277777777778e-06,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        },
+        {
+          "image": "cat.png",
+          "mae_8bit": 1.0850694444444445e-05,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        }
+      ],
+      "profile": {
+        "CoreMLExecutionProvider": {
+          "events": 15,
+          "duration_us": 1491329,
+          "ops": {
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_0": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_1": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_2": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_3": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_4": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_5": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_6": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_7": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_8": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_9": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_10": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_11": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_12": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_13": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_14": 1
+          }
+        },
+        "CPUExecutionProvider": {
+          "events": 29,
+          "duration_us": 155534,
+          "ops": {
+            "Neg": 22,
+            "Flatten": 1,
+            "Gather": 2,
+            "Reshape": 2,
+            "Conv": 2
+          }
+        }
+      }
+    },
+    "both-v2": {
+      "case": "both-v2",
+      "backend": "gpu",
+      "model_sha256": "1957d6ba5b7f27a683bca61ee4ef099a0b7d1c6370594be900e7c1eb214eb398",
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6"
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0"
+        }
+      ],
+      "timings_ms": [
+        2626,
+        2025,
+        2183,
+        2093,
+        1970,
+        1948
+      ],
+      "warm_median_ms": 1997.5,
+      "wall_seconds": 162.66773175029084,
+      "non_cut_wall_ms": 149822.73175029084,
+      "peak_footprint_bytes": 6524508328,
+      "max_rss_bytes": 5595086848,
+      "quality": [
+        {
+          "image": "person.png",
+          "mae_8bit": 4.340277777777778e-06,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        },
+        {
+          "image": "cat.png",
+          "mae_8bit": 1.0850694444444445e-05,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        }
+      ]
+    },
+    "cpu": {
+      "case": "cpu",
+      "backend": "cpu",
+      "model_sha256": "015cdaa68d4c49b190b8fa8746a10f49229f5ea4b2e6eea539b42bd79d9ee9f6",
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6"
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0"
+        }
+      ],
+      "timings_ms": [
+        6634,
+        6694,
+        6781,
+        6821
+      ],
+      "warm_median_ms": 6757.5,
+      "wall_seconds": 27.313509999774396,
+      "non_cut_wall_ms": 383.5099997743964,
+      "peak_footprint_bytes": 4413575200,
+      "max_rss_bytes": 4444323840,
+      "quality": []
+    },
+    "neg-defaultspec": {
+      "case": "neg-defaultspec",
+      "backend": "gpu",
+      "model_sha256": "454eaf4092521ad446166e50df36238f2a7845b01be46cd040b31df221b00fd3",
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6"
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0"
+        }
+      ],
+      "timings_ms": [
+        1316,
+        1046,
+        1016,
+        1021,
+        1019,
+        1023
+      ],
+      "warm_median_ms": 1021.0,
+      "wall_seconds": 33.415839875116944,
+      "non_cut_wall_ms": 26974.839875116944,
+      "peak_footprint_bytes": 5517874408,
+      "max_rss_bytes": 6356877312,
+      "quality": [
+        {
+          "image": "person.png",
+          "mae_8bit": 4.340277777777778e-06,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        },
+        {
+          "image": "cat.png",
+          "mae_8bit": 1.0850694444444445e-05,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        }
+      ],
+      "profile": {
+        "CoreMLExecutionProvider": {
+          "events": 4,
+          "duration_us": 1097469,
+          "ops": {
+            "6ac10ebd4cf5d95b924ebc358da0a684_CoreML_3858613658369694833_0": 1,
+            "6ac10ebd4cf5d95b924ebc358da0a684_CoreML_3858613658369694833_1": 1,
+            "6ac10ebd4cf5d95b924ebc358da0a684_CoreML_3858613658369694833_2": 1,
+            "6ac10ebd4cf5d95b924ebc358da0a684_CoreML_3858613658369694833_3": 1
+          }
+        },
+        "CPUExecutionProvider": {
+          "events": 7,
+          "duration_us": 164777,
+          "ops": {
+            "Flatten": 1,
+            "Gather": 2,
+            "Reshape": 2,
+            "Conv": 2
+          }
+        }
+      }
+    },
+    "neg-fp16-v2": {
+      "case": "neg-fp16-v2",
+      "backend": "gpu",
+      "model_sha256": "20a6a73c5842ef627a1e585da70040d1808d04d6e3f1d5dc66f59a9862384bea",
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6"
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0"
+        }
+      ],
+      "timings_ms": [
+        7591,
+        4800,
+        4667,
+        4758,
+        4579,
+        4793
+      ],
+      "warm_median_ms": 4730.0,
+      "wall_seconds": 60.7871689167805,
+      "non_cut_wall_ms": 29599.1689167805,
+      "peak_footprint_bytes": 7523277064,
+      "max_rss_bytes": 5386829824,
+      "quality": [
+        {
+          "image": "person.png",
+          "mae_8bit": 52.328129340277776,
+          "max_error_8bit": 255,
+          "iou": 0.441406457790308
+        },
+        {
+          "image": "cat.png",
+          "mae_8bit": 171.30345269097222,
+          "max_error_8bit": 255,
+          "iou": 0.2796314302600871
+        }
+      ],
+      "profile": {
+        "CoreMLExecutionProvider": {
+          "events": 5,
+          "duration_us": 3973781,
+          "ops": {
+            "f7a11e5391299e861fe6ad895967244c_CoreML_967995705425898936_0": 1,
+            "f7a11e5391299e861fe6ad895967244c_CoreML_967995705425898936_1": 1,
+            "f7a11e5391299e861fe6ad895967244c_CoreML_967995705425898936_2": 1,
+            "f7a11e5391299e861fe6ad895967244c_CoreML_967995705425898936_3": 1,
+            "f7a11e5391299e861fe6ad895967244c_CoreML_967995705425898936_4": 1
+          }
+        },
+        "CPUExecutionProvider": {
+          "events": 16,
+          "duration_us": 204478,
+          "ops": {
+            "Flatten": 2,
+            "Cast": 8,
+            "Gather": 2,
+            "Reshape": 2,
+            "Conv": 2
+          }
+        }
+      }
+    },
+    "neg-lowprec": {
+      "case": "neg-lowprec",
+      "backend": "gpu",
+      "model_sha256": "454eaf4092521ad446166e50df36238f2a7845b01be46cd040b31df221b00fd3",
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6"
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0"
+        }
+      ],
+      "timings_ms": [
+        2319,
+        2095,
+        1860,
+        1986,
+        2028,
+        1975
+      ],
+      "warm_median_ms": 2001.5,
+      "wall_seconds": 41.52891958318651,
+      "non_cut_wall_ms": 29265.919583186507,
+      "peak_footprint_bytes": 5520151760,
+      "max_rss_bytes": 5691047936,
+      "quality": [
+        {
+          "image": "person.png",
+          "mae_8bit": 4.340277777777778e-06,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        },
+        {
+          "image": "cat.png",
+          "mae_8bit": 1.0850694444444445e-05,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        }
+      ],
+      "profile": {
+        "CoreMLExecutionProvider": {
+          "events": 4,
+          "duration_us": 2062979,
+          "ops": {
+            "6ac10ebd4cf5d95b924ebc358da0a684_CoreML_3858613658369694833_0": 1,
+            "6ac10ebd4cf5d95b924ebc358da0a684_CoreML_3858613658369694833_1": 1,
+            "6ac10ebd4cf5d95b924ebc358da0a684_CoreML_3858613658369694833_2": 1,
+            "6ac10ebd4cf5d95b924ebc358da0a684_CoreML_3858613658369694833_3": 1
+          }
+        },
+        "CPUExecutionProvider": {
+          "events": 7,
+          "duration_us": 157081,
+          "ops": {
+            "Flatten": 1,
+            "Gather": 2,
+            "Reshape": 2,
+            "Conv": 2
+          }
+        }
+      }
+    },
+    "neg-recheck": {
+      "case": "neg-recheck",
+      "backend": "gpu",
+      "model_sha256": "454eaf4092521ad446166e50df36238f2a7845b01be46cd040b31df221b00fd3",
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6"
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0"
+        }
+      ],
+      "timings_ms": [
+        1315,
+        1041,
+        1036,
+        1031,
+        1047,
+        1029
+      ],
+      "warm_median_ms": 1038.5,
+      "wall_seconds": 33.84803941613063,
+      "non_cut_wall_ms": 27349.039416130632,
+      "peak_footprint_bytes": 5520233728,
+      "max_rss_bytes": 6359285760,
+      "quality": [
+        {
+          "image": "person.png",
+          "mae_8bit": 4.340277777777778e-06,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        },
+        {
+          "image": "cat.png",
+          "mae_8bit": 1.0850694444444445e-05,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        }
+      ],
+      "profile": {
+        "CoreMLExecutionProvider": {
+          "events": 4,
+          "duration_us": 1107866,
+          "ops": {
+            "6ac10ebd4cf5d95b924ebc358da0a684_CoreML_3858613658369694833_0": 1,
+            "6ac10ebd4cf5d95b924ebc358da0a684_CoreML_3858613658369694833_1": 1,
+            "6ac10ebd4cf5d95b924ebc358da0a684_CoreML_3858613658369694833_2": 1,
+            "6ac10ebd4cf5d95b924ebc358da0a684_CoreML_3858613658369694833_3": 1
+          }
+        },
+        "CPUExecutionProvider": {
+          "events": 7,
+          "duration_us": 159356,
+          "ops": {
+            "Flatten": 1,
+            "Gather": 2,
+            "Reshape": 2,
+            "Conv": 2
+          }
+        }
+      }
+    },
+    "neg": {
+      "case": "neg",
+      "backend": "gpu",
+      "model_sha256": "454eaf4092521ad446166e50df36238f2a7845b01be46cd040b31df221b00fd3",
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6"
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0"
+        }
+      ],
+      "timings_ms": [
+        2782,
+        1059,
+        978,
+        974,
+        968,
+        979
+      ],
+      "warm_median_ms": 978.5,
+      "wall_seconds": 35.347508542239666,
+      "non_cut_wall_ms": 27607.508542239666,
+      "peak_footprint_bytes": 5524362568,
+      "max_rss_bytes": 6365937664,
+      "quality": [
+        {
+          "image": "person.png",
+          "mae_8bit": 4.340277777777778e-06,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        },
+        {
+          "image": "cat.png",
+          "mae_8bit": 1.0850694444444445e-05,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        }
+      ],
+      "profile": {
+        "CoreMLExecutionProvider": {
+          "events": 4,
+          "duration_us": 1055110,
+          "ops": {
+            "6ac10ebd4cf5d95b924ebc358da0a684_CoreML_3858613658369694833_0": 1,
+            "6ac10ebd4cf5d95b924ebc358da0a684_CoreML_3858613658369694833_1": 1,
+            "6ac10ebd4cf5d95b924ebc358da0a684_CoreML_3858613658369694833_2": 1,
+            "6ac10ebd4cf5d95b924ebc358da0a684_CoreML_3858613658369694833_3": 1
+          }
+        },
+        "CPUExecutionProvider": {
+          "events": 7,
+          "duration_us": 154969,
+          "ops": {
+            "Flatten": 1,
+            "Gather": 2,
+            "Reshape": 2,
+            "Conv": 2
+          }
+        }
+      }
+    }
+  },
+  "raw_alpha_vs_original_cpu": [
+    {
+      "image": "person.png",
+      "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6",
+      "mae": 4.3842426578066807e-08,
+      "max": 2.187490463256836e-05,
+      "iou": 1.0
+    },
+    {
+      "image": "cat.png",
+      "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0",
+      "mae": 5.936092861702491e-08,
+      "max": 5.8591365814208984e-05,
+      "iou": 1.0
+    },
+    {
+      "image": "showcase-3subjects.png",
+      "sha256": "aa4caa45cc8e251bd2afefbb9bc475239b8793fe884527784707327020a803bc",
+      "mae": 1.3332621051631577e-07,
+      "max": 4.458427429199219e-05,
+      "iou": 1.0
+    }
+  ],
+  "failed_experiments": {
+    "static-v1": "Core ML compiler rejected grouped Conv without explicit pads",
+    "fp16-v1": "ORT rejected Cast output type mismatch",
+    "both-v2_profile": "Timing completed; separate profile result unavailable after tool interruption"
+  },
+  "runtime_setting_patch": "benchmarks/coreml-runtime-settings.patch",
+  "decision": "Retain FP32 Neg-to-Mul rewrite as opt-in export option. Do not change runtime defaults or default downloadable model. Static grouped heads and generic FP16 rejected; low precision accumulation not beneficial; specialization change inconclusive."
+}

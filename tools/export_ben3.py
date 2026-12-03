@@ -13,6 +13,8 @@ import onnx
 import torch
 from onnx import helper, numpy_helper
 
+from optimize_coreml_onnx import rewrite_neg
+
 
 def load_reference(path: Path):
     spec = importlib.util.spec_from_file_location("ben3_reference", path)
@@ -113,6 +115,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--size", type=int, default=1024, choices=(512, 768, 1024))
     parser.add_argument("--selected-head", action="store_true", help="Compute only the classifier-selected mask head")
+    parser.add_argument("--coreml-rope", action="store_true", help="Rewrite BEN3 RoPE Neg to Mul(-1) for Core ML partitioning")
     args = parser.parse_args()
 
     if args.output.exists():
@@ -156,6 +159,9 @@ def main():
         graph = onnx.load(partial)
         if args.selected_head:
             select_mask_head(graph)
+        if args.coreml_rope:
+            rewrite_neg(graph.graph)
+            cache_key = hashlib.sha256(f"{cache_key}:coreml-opt-v1:True:False".encode()).hexdigest()[:32]
         cache_entry = graph.metadata_props.add()
         cache_entry.key = "COREML_CACHE_KEY"
         cache_entry.value = cache_key

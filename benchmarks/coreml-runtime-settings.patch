@@ -1,0 +1,18 @@
+diff --git a/src/engine.rs b/src/engine.rs
+index 97a1b56..0d7b35c 100644
+--- a/src/engine.rs
++++ b/src/engine.rs
+@@ -501,6 +501,13 @@ fn build_coreml_provider(cache_dir: Option<&Path>) -> ort::ep::ExecutionProvider
+         .with_compute_units(ort::ep::coreml::ComputeUnits::All)
+         .with_specialization_strategy(ort::ep::coreml::SpecializationStrategy::FastPrediction)
+         .with_static_input_shapes(true);
++    if env::var("ALPHACUT_COREML_LOW_PRECISION").as_deref() == Ok("1") {
++        provider = provider.with_low_precision_accumulation_on_gpu(true);
++    }
++    if env::var("ALPHACUT_COREML_DEFAULT_SPECIALIZATION").as_deref() == Ok("1") {
++        provider =
++            provider.with_specialization_strategy(ort::ep::coreml::SpecializationStrategy::Default);
++    }
+     if let Some(dir) = cache_dir {
+         provider = provider.with_model_cache_dir(dir.to_string_lossy());
+     }

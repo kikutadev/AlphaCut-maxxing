@@ -9,7 +9,10 @@ use clap::ValueEnum;
 use image::GenericImageView;
 use ort::{
     environment::Environment,
-    session::{Session, builder::GraphOptimizationLevel},
+    session::{
+        Session,
+        builder::{AutoDevicePolicy, GraphOptimizationLevel},
+    },
     value::{TensorElementType, ValueType},
 };
 use serde::{Deserialize, Serialize};
@@ -566,6 +569,13 @@ fn open_session(
             GraphOptimizationLevel::All
         })
         .map_err(ort::Error::<()>::from)?;
+    if !gpu {
+        // ort documents MaxEfficiency as the default device policy, which on
+        // macOS registers the CoreML EP; keep CPU sessions on the CPU EP.
+        builder = builder
+            .with_auto_device(AutoDevicePolicy::PreferCPU)
+            .map_err(ort::Error::<()>::from)?;
+    }
     if let Some(threads) = config.threads {
         builder = builder
             .with_intra_threads(threads)

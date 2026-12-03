@@ -2,6 +2,12 @@
 
 All notable changes to AlphaCut-maxxing are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `--backend cpu` and the CPU session that `--backend auto` falls back to now set ONNX Runtime's automatic device policy to `PreferCPU`. On macOS they previously ran most of the graph as automatically registered CoreML partitions (74 per image), which peaked at about 27 GB per process and made `tools/check_parity.py` reject the CPU trace.
+
 ## [0.1.0]
 
 Initial open-source release of AlphaCut-maxxing, shipped as the `alphacut` CLI, the `alphacut-desktop` GUI and the `AlphaCut-maxxing.app` bundle, configured through `ALPHACUT_MODEL`, `ALPHACUT_ORT` and `ALPHACUT_COREML_CACHE` (the legacy `BEN3_MODEL`, `BEN3_ORT` and `BEN3_COREML_CACHE` spellings remain supported as fallbacks).

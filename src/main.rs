@@ -157,7 +157,8 @@ fn main() -> Result<()> {
                 "--output requires exactly one input"
             );
             config.profile = profile;
-            if !no_download
+            if !config.backend.is_mlx()
+                && !no_download
                 && !has_custom_model_override(config.model.as_deref())
                 && !config.model_path()?.is_file()
             {
@@ -271,6 +272,8 @@ fn doctor(config: Config, json: bool) -> Result<()> {
             Backend::Auto => "auto",
             Backend::Cpu => "cpu",
             Backend::Gpu => "gpu",
+            #[cfg(all(feature = "mlx", target_os = "macos", target_arch = "aarch64"))]
+            Backend::Mlx => "mlx",
         }
     );
     println!(

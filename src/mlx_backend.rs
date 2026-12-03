@@ -287,3 +287,65 @@ impl MlxBen3 {
         Ok(())
     }
 }
+
+type MlxRequest = (Vec<f32>, std::sync::mpsc::SyncSender<Result<Vec<f32>>>);
+
+/// MLX array ownership is confined to one thread. The MCP service may call
+/// Engine from different blocking threads, so no MLX Array crosses threads.
+pub(crate) struct MlxWorker {
+    requests: Option<std::sync::mpsc::Sender<MlxRequest>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+impl MlxWorker {
+    pub(crate) fn open(path: std::path::PathBuf) -> Result<Self> {
+        use std::sync::mpsc;
+        let (requests, rx) = mpsc::channel::<MlxRequest>();
+        let (ready, initialized) = mpsc::sync_channel(0);
+        let thread = std::thread::Builder::new()
+            .name("ben3-mlx".into())
+            .spawn(move || match MlxBen3::open(&path) {
+                Ok(model) => {
+                    if ready.send(Ok(())).is_err() {
+                        return;
+                    }
+                    for (pixels, reply) in rx {
+                        let _ = reply.send(model.predict_nchw(&pixels));
+                    }
+                    drop(model);
+                    let _ = mlx_rs::memory::clear_cache();
+                }
+                Err(error) => {
+                    let _ = ready.send(Err(error));
+                }
+            })?;
+        let result = initialized
+            .recv()
+            .context("MLX worker terminated during initialization")?;
+        if let Err(error) = result {
+            let _ = thread.join();
+            return Err(error);
+        }
+        Ok(Self {
+            requests: Some(requests),
+            thread: Some(thread),
+        })
+    }
+    pub(crate) fn predict(&self, pixels: &[f32]) -> Result<Vec<f32>> {
+        let (send, recv) = std::sync::mpsc::sync_channel(0);
+        self.requests
+            .as_ref()
+            .context("MLX worker closed")?
+            .send((pixels.to_vec(), send))
+            .map_err(|_| anyhow::anyhow!("MLX worker terminated"))?;
+        recv.recv()
+            .context("MLX worker terminated during inference")?
+    }
+}
+impl Drop for MlxWorker {
+    fn drop(&mut self) {
+        drop(self.requests.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}

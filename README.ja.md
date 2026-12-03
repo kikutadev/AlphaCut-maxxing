@@ -233,3 +233,14 @@ IoU はアルファ 0.5 を閾値とした一致率です。GPU は Windows Dire
 
 - [@penta2himajin](https://github.com/penta2himajin) (Kenya Nara) さんには、Apple M3 Pro 実機での検証、CoreML 版 `selected-head` 重みランク修正 (#3 / #5)、および macOS CPU セッションの `PreferCPU` 指定 (#4 / #6) を提供いただきました。
 - [@Tamanekokko](https://github.com/Tamanekokko) (TamaneKanna) さんには、`settings.rs` での `sync_all()` 呼び出し不足の指摘 (#7) と `build.rs` の Windows SDK バージョン数値ソート修正 (#8) の提案をいただきました。
+
+### 実験的なネイティブMLX対応（Apple Silicon・ソースビルド）
+
+`cargo build --locked --release --features mlx` でビルドします。XcodeのMetal Toolchainが必要です（未導入の場合は `xcodebuild -downloadComponent MetalToolchain`）。[BEN3-MLX](https://huggingface.co/kikuta/BEN3-MLX) のネイティブ safetensors（FP32またはFP16）を指定します。BEN3およびDINOv3のライセンスに従ってください。MLX推論にPythonやONNX Runtimeは不要です。
+
+```sh
+alphacut --backend mlx --model model.fp16.safetensors cut input.jpg
+alphacut --backend mlx --model model.fp16.safetensors mcp
+```
+
+MLXは明示選択時のみ使用し、既存のAuto / CPU / GPUは変更しません。MLXのエラーをONNXへ無断で切り替えません。MLXモデル自動取得、独立したmacOS配布パッケージ、デスクトップ実画面のQAは未完了です。設定画面ではMLXを選択し、safetensorsを指定できます。初期ベンチマークは `benchmarks/native-20261203.json`（共通Rust前後処理・Engine統合前の単体実測）を参照してください。

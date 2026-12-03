@@ -231,3 +231,14 @@ Licensing and redistribution notices:
 
 - [@penta2himajin](https://github.com/penta2himajin) (Kenya Nara) ran Apple Silicon M3 Pro hardware validation, fixed the CoreML `selected-head` weight rank (#3 / #5), and set `PreferCPU` so macOS CPU runs avoid accidental CoreML partitions (#4 / #6).
 - [@Tamanekokko](https://github.com/Tamanekokko) (TamaneKanna) reported the missing `sync_all()` durability step in `settings.rs` (#7) and the non-numeric Windows SDK directory sort order in `build.rs` (#8).
+
+### Experimental native MLX (Apple Silicon, source build)
+
+Build with `cargo build --locked --release --features mlx`. Xcode with the Metal Toolchain is required (`xcodebuild -downloadComponent MetalToolchain` if missing). Select `--backend mlx` with a native BEN3 safetensors checkpoint from [BEN3-MLX](https://huggingface.co/kikuta/BEN3-MLX) (FP32 or FP16, `ben3_layout=mlx-nhwc-v1`). The checkpoint retains BEN3 and DINOv3 license requirements. No Python or ONNX Runtime is used for MLX inference.
+
+```sh
+alphacut --backend mlx --model model.fp16.safetensors cut input.jpg
+alphacut --backend mlx --model model.fp16.safetensors mcp
+```
+
+MLX is opt-in; Auto, CPU and GPU retain their existing ONNX Runtime behavior. Explicit MLX errors are not silently redirected to ONNX. Automatic MLX model downloads and standalone macOS bundle distribution have not yet been implemented/verified. In desktop Settings select MLX and choose the safetensors file; desktop interaction still needs runtime QA. See `benchmarks/native-20261203.json` for initial, two-image measurements. The native example uses the same Rust image preprocessing and composition as the production engine; it was measured before worker integration. The first reference report uses Python MLX and is not a Rust measurement.

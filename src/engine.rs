@@ -32,6 +32,18 @@ pub enum Backend {
     Auto,
     Cpu,
     Gpu,
+    #[cfg(all(feature = "mlx", target_os = "macos", target_arch = "aarch64"))]
+    Mlx,
+}
+
+impl Backend {
+    pub fn is_mlx(self) -> bool {
+        #[cfg(all(feature = "mlx", target_os = "macos", target_arch = "aarch64"))]
+        if self == Self::Mlx {
+            return true;
+        }
+        false
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -43,6 +55,8 @@ pub enum Device {
     CoreML,
     #[serde(rename = "cuda")]
     Cuda,
+    #[cfg(all(feature = "mlx", target_os = "macos", target_arch = "aarch64"))]
+    Mlx,
 }
 
 impl Device {
@@ -52,11 +66,13 @@ impl Device {
             Self::DirectML => "GPU · DirectML",
             Self::CoreML => "GPU · CoreML",
             Self::Cuda => "GPU · CUDA",
+            #[cfg(all(feature = "mlx", target_os = "macos", target_arch = "aarch64"))]
+            Self::Mlx => "GPU · MLX",
         }
     }
 
     pub fn is_gpu(self) -> bool {
-        matches!(self, Self::DirectML | Self::CoreML | Self::Cuda)
+        self != Self::Cpu
     }
 }
 
@@ -80,7 +96,11 @@ impl Config {
         {
             return Ok(path);
         }
-        let name = "ben3-1024.onnx";
+        let name = if self.backend.is_mlx() {
+            "model.fp16.safetensors"
+        } else {
+            "ben3-1024.onnx"
+        };
         let exe_dir = executable_dir()?;
         let mut candidates = vec![exe_dir.join("model").join(name)];
         #[cfg(target_os = "macos")]
@@ -98,6 +118,9 @@ impl Config {
     }
 
     pub fn runtime_path(&self) -> Result<PathBuf> {
+        if self.backend.is_mlx() {
+            return Ok(env::current_exe()?);
+        }
         if let Some(path) = self
             .runtime
             .clone()
@@ -157,8 +180,14 @@ pub struct CutOptions {
     pub strength: i8,
 }
 
+enum InferenceSession {
+    Onnx(Session),
+    #[cfg(all(feature = "mlx", target_os = "macos", target_arch = "aarch64"))]
+    Mlx(crate::mlx_backend::MlxWorker),
+}
+
 pub struct Engine {
-    session: Session,
+    session: InferenceSession,
     size: u32,
     device: Device,
     fallback: Option<String>,
@@ -169,6 +198,12 @@ impl Engine {
     pub fn open(config: Config) -> Result<Self> {
         let model = config.model_path()?;
         if !model.is_file() {
+            if config.backend.is_mlx() {
+                bail!(
+                    "MLX checkpoint not found at {}. Supply native BEN3 safetensors with --model or Settings.",
+                    model.display()
+                );
+            }
             if crate::has_custom_model_override(config.model.as_deref()) {
                 bail!(
                     "Configured BEN3 model is missing at {}. Check --model, Settings, ALPHACUT_MODEL, or BEN3_MODEL.",
@@ -180,8 +215,29 @@ impl Engine {
                 model.display()
             );
         }
+        #[cfg(all(feature = "mlx", target_os = "macos", target_arch = "aarch64"))]
+        if config.backend.is_mlx() {
+            ensure!(
+                config.profile.is_none(),
+                "ONNX profiling is not available for MLX"
+            );
+            ensure!(
+                config.adapter.is_none() && config.threads.is_none(),
+                "ONNX adapter/threads options are not available for MLX"
+            );
+            let session = crate::mlx_backend::MlxWorker::open(model)?;
+            return Ok(Self {
+                session: InferenceSession::Mlx(session),
+                size: 1024,
+                device: Device::Mlx,
+                fallback: None,
+                config,
+            });
+        }
         let environment = environment(&config)?;
         let (session, device, fallback) = match config.backend {
+            #[cfg(all(feature = "mlx", target_os = "macos", target_arch = "aarch64"))]
+            Backend::Mlx => unreachable!("handled above"),
             Backend::Cpu => (
                 open_session(&environment, &model, &config, false)?,
                 Device::Cpu,
@@ -216,7 +272,7 @@ impl Engine {
         };
         let size = model_size(&session)?;
         Ok(Self {
-            session,
+            session: InferenceSession::Onnx(session),
             size,
             device,
             fallback,
@@ -272,8 +328,16 @@ impl Engine {
         Ok((cutout, alpha, self.size))
     }
 
+    fn run_once(&mut self, pixels: &[f32]) -> Result<Vec<f32>> {
+        match &mut self.session {
+            InferenceSession::Onnx(session) => run(session, pixels, self.size),
+            #[cfg(all(feature = "mlx", target_os = "macos", target_arch = "aarch64"))]
+            InferenceSession::Mlx(worker) => worker.predict(pixels),
+        }
+    }
+
     fn run_with_fallback(&mut self, pixels: &[f32]) -> Result<Vec<f32>> {
-        match run(&mut self.session, pixels, self.size) {
+        match self.run_once(pixels) {
             Err(error) if self.device.is_gpu() && self.config.backend == Backend::Auto => {
                 let mut cpu_config = self.config.clone();
                 cpu_config.backend = Backend::Cpu;
@@ -281,7 +345,7 @@ impl Engine {
                     .with_context(|| format!("GPU inference failed: {error:#}"))?;
                 cpu.fallback = Some(format!("GPU inference failed: {error:#}"));
                 *self = cpu;
-                run(&mut self.session, pixels, self.size)
+                self.run_once(pixels)
             }
             result => result,
         }
@@ -296,12 +360,17 @@ impl Engine {
     }
 
     pub fn finish_profile(&mut self) -> Result<Option<String>> {
-        self.config
-            .profile
-            .as_ref()
-            .map(|_| self.session.end_profiling())
-            .transpose()
-            .map_err(Into::into)
+        match &mut self.session {
+            InferenceSession::Onnx(session) => self
+                .config
+                .profile
+                .as_ref()
+                .map(|_| session.end_profiling())
+                .transpose()
+                .map_err(Into::into),
+            #[cfg(all(feature = "mlx", target_os = "macos", target_arch = "aarch64"))]
+            InferenceSession::Mlx(_) => Ok(None),
+        }
     }
 }
 

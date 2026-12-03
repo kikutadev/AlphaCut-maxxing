@@ -9,7 +9,7 @@ fn main() -> anyhow::Result<()> {
     let t = Instant::now();
     let model = alphacut_maxxing::mlx_backend::MlxBen3::open(Path::new(&args[1]))?;
     eprintln!("load_ms={}", t.elapsed().as_millis());
-    for pair in args[2..].chunks_exact(2) {
+    for pair in args[2..].as_chunks::<2>().0 {
         let t = Instant::now();
         model.cut_image(Path::new(&pair[0]), Path::new(&pair[1]))?;
         println!("{} ms", t.elapsed().as_millis());

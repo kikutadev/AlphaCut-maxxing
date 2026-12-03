@@ -522,6 +522,8 @@ impl Studio {
                     (Backend::Auto, "Auto"),
                     (Backend::Cpu, "CPU"),
                     (Backend::Gpu, "GPU"),
+                    #[cfg(all(feature = "mlx", target_os = "macos", target_arch = "aarch64"))]
+                    (Backend::Mlx, "MLX"),
                 ] {
                     ui.add_enabled_ui(!self.busy, |ui| {
                         if ui
@@ -556,7 +558,7 @@ impl Studio {
                     .add_enabled(!self.busy, egui::Button::new("Choose BEN3 model"))
                     .clicked()
                     && let Some(path) = rfd::FileDialog::new()
-                        .add_filter("BEN3 ONNX", &["onnx"])
+                        .add_filter(if self.config.backend.is_mlx() { "BEN3 MLX" } else { "BEN3 ONNX" }, if self.config.backend.is_mlx() { &["safetensors"] } else { &["onnx"] })
                         .pick_file()
                 {
                     self.prefs.model = Some(path);
@@ -570,7 +572,7 @@ impl Studio {
                     self.prefs.model = None;
                     self.save_prefs();
                 }
-                if !self.config.model_path().is_ok_and(|path| path.is_file())
+                if !self.config.backend.is_mlx() && !self.config.model_path().is_ok_and(|path| path.is_file())
                     && !has_custom_model_override(self.config.model.as_deref())
                     && self.model_download.is_none()
                     && ui
@@ -603,7 +605,7 @@ impl Studio {
             if self.model_download.is_some() {
                 ui.add_space(6.0);
                 self.draw_download_status(ui, 360.0);
-            } else if !self.config.model_path().is_ok_and(|path| path.is_file())
+            } else if !self.config.backend.is_mlx() && !self.config.model_path().is_ok_and(|path| path.is_file())
                 && !has_custom_model_override(self.config.model.as_deref())
             {
                 ui.label(
@@ -725,7 +727,7 @@ impl Studio {
                     if self.model_download.is_some() {
                         ui.add_space(14.0);
                         self.draw_download_status(ui, 360.0);
-                    } else if !self.config.model_path().is_ok_and(|path| path.is_file())
+                    } else if !self.config.backend.is_mlx() && !self.config.model_path().is_ok_and(|path| path.is_file())
                         && !has_custom_model_override(self.config.model.as_deref())
                     {
                         ui.add_space(14.0);
@@ -1399,7 +1401,8 @@ fn process_batches(
                         && load_error.is_none()
                     {
                         warm = None;
-                        if !batch.config.model_path().is_ok_and(|path| path.is_file())
+                        if !batch.config.backend.is_mlx()
+                            && !batch.config.model_path().is_ok_and(|path| path.is_file())
                             && !has_custom_model_override(batch.config.model.as_deref())
                         {
                             match download_default_model_with_options(

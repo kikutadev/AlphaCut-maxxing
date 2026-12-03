@@ -602,7 +602,7 @@ def parse_args(argv=None):
         "--backend",
         type=str,
         default="auto",
-        choices=["auto", "cpu", "gpu"],
+        choices=["auto", "cpu", "gpu", "mlx"],
         help="inference backend forwarded to the binary (default: auto)",
     )
     parser.add_argument(

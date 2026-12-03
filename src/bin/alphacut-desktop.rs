@@ -9,7 +9,7 @@ fn main() {
     if let Err(error) = desktop::run() {
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
-            .set_title("BEN3 Cutout")
+            .set_title("AlphaCut-maxxing")
             .set_description(error.to_string())
             .show();
         eprintln!("{error:#}");
@@ -19,6 +19,6 @@ fn main() {
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn main() {
     eprintln!(
-        "The BEN3 Cutout desktop app requires Windows, macOS, or Linux. Use the ben3-cutout CLI on this platform."
+        "The AlphaCut-maxxing desktop app requires Windows, macOS, or Linux. Use the alphacut CLI on this platform."
     );
 }

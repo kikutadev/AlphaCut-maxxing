@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Export the BEN3 ONNX graph for BEN3 Cutout (macOS/Linux host).
+# Export the BEN3 ONNX graph for AlphaCut-maxxing (macOS/Linux host).
 #
 # Mirrors tools/prepare-model.ps1: downloads the pinned BEN3 checkpoint and
 # the pinned ComfyUI-BEN3 reference implementation, prepares a uv-managed
@@ -35,7 +35,7 @@ usage() {
     cat <<'USAGE'
 Usage: prepare-model.sh [options]
 
-Export the BEN3 generator to the ONNX graph that BEN3 Cutout loads. The
+Export the BEN3 generator to the ONNX graph that AlphaCut-maxxing loads. The
 pinned BEN3 safetensors checkpoint and the pinned ComfyUI-BEN3 reference
 implementation are downloaded and verified unless you supply your own.
 
@@ -47,7 +47,7 @@ Options:
   --output <path>      ONNX graph to write.
                        Default: <repo root>/dist/model/ben3-<size>.onnx inside
                        a checkout (Cargo.toml present); otherwise the per-user
-                       model directory that BEN3 Cutout already loads from.
+                       model directory that AlphaCut-maxxing already loads from.
   --size <n>           Fixed input size: 512, 768 or 1024. Default: 1024.
   --all-mask-heads     Export the original three-head graph instead of the
                        classifier-selected mask head.
@@ -153,7 +153,7 @@ if [ -z "$OUTPUT" ]; then
             Darwin)
                 home_dir="${HOME:-}"
                 [ -n "$home_dir" ] || die 'Cannot pick the default output: HOME is unset or empty; pass --output explicitly'
-                OUTPUT="$home_dir/Library/Application Support/BEN3 Cutout/model/ben3-$SIZE.onnx"
+                OUTPUT="$home_dir/Library/Application Support/AlphaCut-maxxing/model/ben3-$SIZE.onnx"
                 ;;
             *)
                 if [ -n "${XDG_DATA_HOME:-}" ]; then
@@ -163,7 +163,7 @@ if [ -z "$OUTPUT" ]; then
                     [ -n "$home_dir" ] || die 'Cannot pick the default output: HOME is unset or empty; pass --output explicitly'
                     data_home="$home_dir/.local/share"
                 fi
-                OUTPUT="$data_home/ben3-cutout/model/ben3-$SIZE.onnx"
+                OUTPUT="$data_home/alphacut-maxxing/model/ben3-$SIZE.onnx"
                 ;;
         esac
     fi

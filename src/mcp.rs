@@ -3,8 +3,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use alphacut_maxxing::{Config, CutOptions, Engine, Job, MAX_STRENGTH, MIN_STRENGTH};
 use anyhow::{Result, ensure};
-use ben3_cutout::{Config, CutOptions, Engine, Job, MAX_STRENGTH, MIN_STRENGTH};
 use rmcp::{
     RoleServer, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -44,7 +44,7 @@ struct CutoutServer {
 #[tool_router]
 impl CutoutServer {
     #[tool(
-        description = "Remove the background from local image files using BEN3. Write new transparent PNG files and return their paths. The original files are preserved."
+        description = "Remove the background from local image files using AlphaCut-maxxing (BEN3). Write new transparent PNG files and return their paths. The original files are preserved."
     )]
     async fn remove_background(
         &self,
@@ -69,7 +69,7 @@ impl CutoutServer {
     }
 
     #[tool(
-        description = "Check BEN3 Cutout model, ONNX Runtime, GPU/CPU device status, and context-menu registration without modifying files."
+        description = "Check the AlphaCut-maxxing model, ONNX Runtime, GPU/CPU device status, and context-menu registration without modifying files."
     )]
     async fn get_engine_status(&self) -> CallToolResult {
         let config = self.config.clone();
@@ -90,7 +90,7 @@ impl CutoutServer {
 impl ServerHandler for CutoutServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_instructions("Use remove_background with absolute local image paths (optional flip_ensemble for tricky edges), or get_engine_status to inspect model and GPU/CPU readiness.")
+            .with_instructions("AlphaCut-maxxing removes image backgrounds locally. Use remove_background with absolute local image paths (optional flip_ensemble for tricky edges), or get_engine_status to inspect model and GPU/CPU readiness.")
     }
 }
 
@@ -207,10 +207,13 @@ fn engine_status(config: Config, engine: Arc<Mutex<Option<Engine>>>) -> Result<s
     };
     let (report, engine_loaded) = match loaded {
         Some((device, fallback)) => (
-            ben3_cutout::DoctorReport::from_loaded(&config, device, fallback.as_deref()),
+            alphacut_maxxing::DoctorReport::from_loaded(&config, device, fallback.as_deref()),
             true,
         ),
-        None => (ben3_cutout::DoctorReport::probe_paths(&config), engine_busy),
+        None => (
+            alphacut_maxxing::DoctorReport::probe_paths(&config),
+            engine_busy,
+        ),
     };
     let mut value = serde_json::to_value(&report)?;
     if let Some(object) = value.as_object_mut() {
@@ -218,11 +221,11 @@ fn engine_status(config: Config, engine: Arc<Mutex<Option<Engine>>>) -> Result<s
         object.insert("engine_busy".to_owned(), engine_busy.into());
         object.insert(
             "menu_installed".to_owned(),
-            ben3_cutout::menu::is_installed().into(),
+            alphacut_maxxing::menu::is_installed().into(),
         );
         object.insert(
             "menu_name".to_owned(),
-            ben3_cutout::menu::platform_menu_name().into(),
+            alphacut_maxxing::menu::platform_menu_name().into(),
         );
     }
     Ok(value)

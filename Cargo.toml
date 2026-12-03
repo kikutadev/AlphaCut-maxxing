@@ -1,20 +1,33 @@
 [package]
-name = "ben3-cutout"
+name = "alphacut-maxxing"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
-default-run = "ben3-cutout"
-description = "Local BEN3 background removal via ONNX Runtime (DirectML/CoreML/CPU) with desktop GUI, CLI, MCP server, and Explorer/Finder integrations"
+default-run = "alphacut"
+description = "AlphaCut-maxxing: fast local BEN3 background removal via ONNX Runtime (DirectML/CoreML/CUDA/CPU) with desktop GUI, CLI, MCP server, and Windows/macOS/Linux right-click integrations"
 readme = "README.md"
-keywords = ["background-removal", "onnxruntime", "mcp", "ben3", "cutout"]
+repository = "https://github.com/yebisu0529-ship-it/AlphaCut-maxxing"
+keywords = ["background-removal", "onnxruntime", "mcp", "ben3", "alphacut"]
 categories = ["command-line-utilities", "multimedia::images"]
+
+[lib]
+name = "alphacut_maxxing"
+path = "src/lib.rs"
+
+[[bin]]
+name = "alphacut"
+path = "src/main.rs"
+
+[[bin]]
+name = "alphacut-desktop"
+path = "src/bin/alphacut-desktop.rs"
 
 [dependencies]
 anyhow = "1.0"
 clap = { version = "4.5", features = ["derive", "env"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "tiff"] }
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-30", "load-dynamic", "directml", "coreml"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-30", "load-dynamic", "directml", "coreml", "cuda"] }
 rmcp = { version = "3.12.1", default-features = false, features = ["server", "macros", "transport-io"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

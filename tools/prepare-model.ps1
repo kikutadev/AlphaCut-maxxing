@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $modelCache = Join-Path $root 'dist/model-sources'
 if (!$Output) {
-    if (Test-Path -LiteralPath (Join-Path $root 'ben3-cutout.exe') -PathType Leaf) {
+    if ((Test-Path -LiteralPath (Join-Path $root 'alphacut.exe') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $root 'ben3-cutout.exe') -PathType Leaf)) {
         # Running inside an extracted GitHub Release ZIP: keep the model next
         # to the release layout instead of dist/.
         $Output = Join-Path $root "model/ben3-$Size.onnx"

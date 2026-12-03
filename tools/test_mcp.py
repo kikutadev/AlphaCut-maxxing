@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-r"""Standalone end-to-end verifier for the `ben3-cutout mcp` stdio server.
+r"""Standalone end-to-end verifier for the `alphacut mcp` stdio server.
 
-This script launches `ben3-cutout mcp` as a child process, speaks JSON-RPC
+This script launches `alphacut mcp` as a child process, speaks JSON-RPC
 2.0 over newline-delimited stdio (the MCP stdio transport) and exercises the
 complete tool contract:
 
@@ -31,7 +31,7 @@ and NumPy for PNG validation.
 
 Example:
     python tools/test_mcp.py \
-        --exe target/release/ben3-cutout \
+        --exe target/release/alphacut \
         --model dist/model/ben3-1024.onnx \
         --ort onnxruntime/lib/libonnxruntime.dylib \
         --backend auto \
@@ -60,7 +60,7 @@ SHUTDOWN_TIMEOUT_S = 15.0
 
 _EOF = object()  # sentinel the stdout pump enqueues once the pipe closes
 
-_proc = None  # subprocess.Popen running `ben3-cutout mcp`
+_proc = None  # subprocess.Popen running `alphacut mcp`
 _stdout_q = queue.Queue()  # every stdout line of the child, in arrival order
 _stderr_lines = []  # captured child stderr, for failure diagnostics
 _stderr_lock = threading.Lock()
@@ -77,7 +77,7 @@ def _stderr_text() -> str:
 
 
 def _fail_suffix() -> str:
-    return "\n--- ben3-cutout stderr ---\n" + (_stderr_text() or "(empty)")
+    return "\n--- alphacut stderr ---\n" + (_stderr_text() or "(empty)")
 
 
 def _pump_stdout() -> None:
@@ -102,7 +102,7 @@ def _pump_stderr() -> None:
 
 
 def launch(args) -> list:
-    """Start `ben3-cutout mcp` with global flags before the subcommand."""
+    """Start `alphacut mcp` with global flags before the subcommand."""
     global _proc
 
     exe = args.exe.resolve()
@@ -152,7 +152,7 @@ def shutdown(timeout: float = SHUTDOWN_TIMEOUT_S) -> int:
     """Close stdin, require a clean exit within `timeout`, return the code."""
     proc = _proc
     if proc is None:
-        raise AssertionError("ben3-cutout mcp was never launched")
+        raise AssertionError("alphacut mcp was never launched")
     try:
         proc.stdin.close()
     except OSError:
@@ -166,12 +166,12 @@ def shutdown(timeout: float = SHUTDOWN_TIMEOUT_S) -> int:
         except Exception:
             pass
         raise AssertionError(
-            f"ben3-cutout mcp did not exit within {timeout:.0f}s after stdin close; "
+            f"alphacut mcp did not exit within {timeout:.0f}s after stdin close; "
             f"killed (returncode={proc.returncode}){_fail_suffix()}"
         ) from exc
     check(
         proc.returncode == 0,
-        f"ben3-cutout mcp exited with returncode {proc.returncode}{_fail_suffix()}",
+        f"alphacut mcp exited with returncode {proc.returncode}{_fail_suffix()}",
     )
     return proc.returncode
 
@@ -194,7 +194,7 @@ def rpc(method, params, req_id, timeout=DEFAULT_TIMEOUT_S):
     if proc is None or proc.poll() is not None:
         state = "never started" if proc is None else f"returncode={proc.returncode}"
         raise RuntimeError(
-            f"cannot call {method!r}: ben3-cutout mcp is not running ({state}){_fail_suffix()}"
+            f"cannot call {method!r}: alphacut mcp is not running ({state}){_fail_suffix()}"
         )
 
     request = json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
@@ -223,7 +223,7 @@ def rpc(method, params, req_id, timeout=DEFAULT_TIMEOUT_S):
             ) from exc
         if line is _EOF:
             raise EOFError(
-                f"ben3-cutout mcp closed stdout before answering {method!r} (id={req_id}); "
+                f"alphacut mcp closed stdout before answering {method!r} (id={req_id}); "
                 f"returncode={proc.poll()}{_fail_suffix()}"
             )
         line = line.strip()
@@ -243,7 +243,7 @@ def notify(method, params) -> None:
     proc = _proc
     if proc is None or proc.poll() is not None:
         raise RuntimeError(
-            f"cannot notify {method!r}: ben3-cutout mcp is not running{_fail_suffix()}"
+            f"cannot notify {method!r}: alphacut mcp is not running{_fail_suffix()}"
         )
     payload = json.dumps({"jsonrpc": "2.0", "method": method, "params": params})
     try:
@@ -578,13 +578,13 @@ def run_tests(args, first_abs: Path) -> Path:
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         prog="test_mcp.py",
-        description="End-to-end JSON-RPC stdio verifier for the ben3-cutout MCP server.",
+        description="End-to-end JSON-RPC stdio verifier for the alphacut MCP server.",
     )
     parser.add_argument(
         "--exe",
         type=Path,
         required=True,
-        help="path to the ben3-cutout binary",
+        help="path to the alphacut binary",
     )
     parser.add_argument(
         "--model",

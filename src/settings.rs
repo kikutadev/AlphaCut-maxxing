@@ -1,5 +1,5 @@
-//! Persistent desktop preferences for BEN3 Cutout, stored as formatted JSON in the
-//! per-user application-data directory and replaced atomically on every save.
+//! Persistent desktop preferences for AlphaCut-maxxing, stored as formatted JSON in
+//! the per-user application-data directory and replaced atomically on every save.
 
 use std::{
     env, fs,
@@ -53,7 +53,7 @@ pub struct AppSettings {
 pub fn config_path() -> Option<PathBuf> {
     env::var_os("APPDATA")
         .map(PathBuf::from)
-        .map(|dir| dir.join("BEN3 Cutout").join("settings.json"))
+        .map(|dir| dir.join("AlphaCut-maxxing").join("settings.json"))
 }
 
 #[cfg(target_os = "macos")]
@@ -61,7 +61,7 @@ pub fn config_path() -> Option<PathBuf> {
     env::var_os("HOME").map(PathBuf::from).map(|dir| {
         dir.join("Library")
             .join("Application Support")
-            .join("BEN3 Cutout")
+            .join("AlphaCut-maxxing")
             .join("settings.json")
     })
 }
@@ -72,7 +72,7 @@ pub fn config_path() -> Option<PathBuf> {
         .map(PathBuf::from)
         .filter(|value| !value.is_empty())
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-        .map(|dir| dir.join("ben3-cutout").join("settings.json"))
+        .map(|dir| dir.join("alphacut-maxxing").join("settings.json"))
 }
 
 /// Loads settings from `path`, falling back to the defaults for a missing or invalid

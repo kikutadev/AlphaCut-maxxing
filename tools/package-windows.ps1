@@ -1,6 +1,6 @@
 param(
     [string]$Model,
-    [string]$Destination = (Join-Path $PSScriptRoot '../dist/ben3-cutout-win-x64'),
+    [string]$Destination = (Join-Path $PSScriptRoot '../dist/alphacut-maxxing-win-x64'),
     [string]$BuildDirectory,
     [switch]$WithRuntime,
     [switch]$Zip
@@ -8,7 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$binaries = @('ben3-cutout.exe', 'ben3-cutout-desktop.exe')
+$binaries = @('alphacut.exe', 'alphacut-desktop.exe')
 $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
 if (Test-Path -LiteralPath $Destination) { throw "Package destination already exists: $Destination" }
 if ($Zip -and (Test-Path -LiteralPath "$Destination.zip")) { throw "Package destination already exists: $Destination.zip" }

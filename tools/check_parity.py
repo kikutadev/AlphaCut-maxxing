@@ -53,7 +53,11 @@ def cut_batch(args, backend, paths, folder_name=None, extra_flags=()):
     trace, = folder.glob("ort_*.json")
     events = json.loads(trace.read_text(encoding="utf-8"))
     providers = Counter(event["args"]["provider"] for event in events if event.get("args", {}).get("provider"))
-    if backend == "gpu" and not (providers["DmlExecutionProvider"] or providers["CoreMLExecutionProvider"]):
+    if backend == "gpu" and not (
+        providers["DmlExecutionProvider"]
+        or providers["CoreMLExecutionProvider"]
+        or providers["CUDAExecutionProvider"]
+    ):
         raise ValueError("No GPU execution provider kernels in GPU trace")
     if backend == "cpu" and set(providers) != {"CPUExecutionProvider"}:
         raise ValueError("Unexpected execution provider in CPU trace")

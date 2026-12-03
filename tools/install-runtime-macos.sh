@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the pinned ONNX Runtime native library for BEN3 Cutout on macOS.
+# Install the pinned ONNX Runtime native library for AlphaCut-maxxing on macOS.
 #
 # Downloads the pinned Microsoft.ML.OnnxRuntime NuGet package, verifies its
 # SHA-256 checksum, extracts the osx-arm64 native library and installs it
@@ -18,18 +18,18 @@ usage() {
 Usage: install-runtime-macos.sh [--dest <dir>] [--cache <dir>]
 
 Download the pinned ONNX Runtime 1.31.1 native library (macOS arm64) for
-BEN3 Cutout, verify its SHA-256 checksum, and install it with the ONNX
+AlphaCut-maxxing, verify its SHA-256 checksum, and install it with the ONNX
 Runtime license files.
 
 Options:
   --dest <dir>    Installation target directory.
-                  Default: ${HOME}/Library/Application Support/BEN3 Cutout
+                  Default: ${HOME}/Library/Application Support/AlphaCut-maxxing
   --cache <dir>   Download cache directory.
-                  Default: ${HOME}/Library/Caches/BEN3 Cutout/runtime-cache
+                  Default: ${HOME}/Library/Caches/AlphaCut-maxxing/runtime-cache
   -h, --help      Show this help.
 
 The pinned NuGet package only ships the osx-arm64 library. On an Intel Mac,
-install ONNX Runtime with Homebrew and point BEN3_ORT at the library.
+install ONNX Runtime with Homebrew and point ALPHACUT_ORT at the library.
 USAGE
 }
 
@@ -91,12 +91,12 @@ done
 if [ -z "$DEST" ]; then
     DEST="${HOME:-}"
     [ -n "$DEST" ] || die 'Cannot pick the default install destination: HOME is unset or empty; pass --dest explicitly'
-    DEST="$DEST/Library/Application Support/BEN3 Cutout"
+    DEST="$DEST/Library/Application Support/AlphaCut-maxxing"
 fi
 if [ -z "$CACHE" ]; then
     CACHE="${HOME:-}"
     [ -n "$CACHE" ] || die 'Cannot pick the default download cache: HOME is unset or empty; pass --cache explicitly'
-    CACHE="$CACHE/Library/Caches/BEN3 Cutout/runtime-cache"
+    CACHE="$CACHE/Library/Caches/AlphaCut-maxxing/runtime-cache"
 fi
 
 ARCH="$(uname -m)"
@@ -114,10 +114,10 @@ On an Intel Mac, install ONNX Runtime with Homebrew instead:
 
     brew install onnxruntime
 
-Then point BEN3 Cutout at the Homebrew library. The library must expose
+Then point AlphaCut-maxxing at the Homebrew library. The library must expose
 ONNX Runtime API 30 or later:
 
-    export BEN3_ORT=/usr/local/lib/libonnxruntime.dylib
+    export ALPHACUT_ORT=/usr/local/lib/libonnxruntime.dylib
 INTEL
         exit 1
         ;;

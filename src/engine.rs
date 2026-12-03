@@ -38,6 +38,8 @@ pub enum Device {
     DirectML,
     #[serde(rename = "coreml")]
     CoreML,
+    #[serde(rename = "cuda")]
+    Cuda,
 }
 
 impl Device {
@@ -46,11 +48,12 @@ impl Device {
             Self::Cpu => "CPU",
             Self::DirectML => "GPU · DirectML",
             Self::CoreML => "GPU · CoreML",
+            Self::Cuda => "GPU · CUDA",
         }
     }
 
     pub fn is_gpu(self) -> bool {
-        matches!(self, Self::DirectML | Self::CoreML)
+        matches!(self, Self::DirectML | Self::CoreML | Self::Cuda)
     }
 }
 
@@ -66,11 +69,12 @@ pub struct Config {
 
 impl Config {
     pub fn model_path(&self) -> Result<PathBuf> {
-        if let Some(path) = self.model.clone().or_else(|| {
-            env::var_os("BEN3_MODEL")
-                .filter(|value| !value.is_empty())
-                .map(Into::into)
-        }) {
+        if let Some(path) = self
+            .model
+            .clone()
+            .or_else(|| env_non_empty("ALPHACUT_MODEL"))
+            .or_else(|| env_non_empty("BEN3_MODEL"))
+        {
             return Ok(path);
         }
         let name = "ben3-1024.onnx";
@@ -81,6 +85,9 @@ impl Config {
         if let Ok(dir) = user_data_dir() {
             candidates.push(dir.join("model").join(name));
         }
+        if let Ok(dir) = legacy_user_data_dir() {
+            candidates.push(dir.join("model").join(name));
+        }
         if let Some(path) = candidates.into_iter().find(|path| path.is_file()) {
             return Ok(path);
         }
@@ -88,11 +95,12 @@ impl Config {
     }
 
     pub fn runtime_path(&self) -> Result<PathBuf> {
-        if let Some(path) = self.runtime.clone().or_else(|| {
-            env::var_os("BEN3_ORT")
-                .filter(|value| !value.is_empty())
-                .map(Into::into)
-        }) {
+        if let Some(path) = self
+            .runtime
+            .clone()
+            .or_else(|| env_non_empty("ALPHACUT_ORT"))
+            .or_else(|| env_non_empty("BEN3_ORT"))
+        {
             return Ok(path);
         }
         #[cfg(windows)]
@@ -112,10 +120,16 @@ impl Config {
             if let Ok(dir) = user_data_dir() {
                 candidates.push(dir.join(name));
             }
+            if let Ok(dir) = legacy_user_data_dir() {
+                candidates.push(dir.join(name));
+            }
         }
         #[cfg(target_os = "linux")]
         {
             if let Ok(dir) = user_data_dir() {
+                candidates.push(dir.join(name));
+            }
+            if let Ok(dir) = legacy_user_data_dir() {
                 candidates.push(dir.join(name));
             }
             candidates.push(PathBuf::from("/usr/local/lib").join(name));
@@ -153,7 +167,7 @@ impl Engine {
         let model = config.model_path()?;
         ensure!(
             model.is_file(),
-            "BEN3 model is missing: {}. Run tools/prepare-model.ps1 (Windows) or tools/prepare-model.sh (macOS/Linux), select a model in Settings, or set BEN3_MODEL.",
+            "BEN3 model is missing: {}. Run tools/prepare-model.ps1 (Windows) or tools/prepare-model.sh (macOS/Linux), select a model in Settings, or set ALPHACUT_MODEL.",
             model.display()
         );
         let environment = environment(&config)?;
@@ -169,7 +183,9 @@ impl Engine {
                     device,
                     None,
                 ),
-                None => bail!("GPU acceleration requires Windows DirectML or macOS CoreML"),
+                None => {
+                    bail!("GPU acceleration requires Windows DirectML, macOS CoreML, or Linux CUDA")
+                }
             },
             Backend::Auto => match platform_gpu_device() {
                 Some(device) => match open_session(&environment, &model, &config, true) {
@@ -374,6 +390,13 @@ pub fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
     path
 }
 
+/// Reads an environment variable and maps an unset or empty value to `None`.
+fn env_non_empty(name: &str) -> Option<PathBuf> {
+    env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
 fn executable_dir() -> Result<PathBuf> {
     let exe = env::current_exe()?;
     let exe = strip_windows_verbatim(std::fs::canonicalize(&exe).unwrap_or(exe));
@@ -391,13 +414,50 @@ fn platform_gpu_device() -> Option<Device> {
     {
         Some(Device::CoreML)
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    {
+        Some(Device::Cuda)
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         None
     }
 }
 
 fn user_data_dir() -> Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        let base = env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .context("Cannot find %LOCALAPPDATA%")?;
+        Ok(base.join("AlphaCut-maxxing"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let base = env::var_os("HOME")
+            .map(PathBuf::from)
+            .context("Cannot find $HOME")?;
+        Ok(base
+            .join("Library")
+            .join("Application Support")
+            .join("AlphaCut-maxxing"))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let base = env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                env::var_os("HOME").map(|home| PathBuf::from(home).join(".local").join("share"))
+            })
+            .context("Cannot find $XDG_DATA_HOME or $HOME")?;
+        Ok(base.join("alphacut-maxxing"))
+    }
+}
+
+/// Directory used by earlier `BEN3 Cutout` installs, kept as a fallback source for
+/// previously downloaded models and runtime libraries.
+fn legacy_user_data_dir() -> Result<PathBuf> {
     #[cfg(windows)]
     {
         let base = env::var_os("LOCALAPPDATA")
@@ -441,16 +501,27 @@ fn build_coreml_provider(cache_dir: Option<&Path>) -> ort::ep::ExecutionProvider
     provider.build().error_on_failure()
 }
 
+/// Builds the CUDA execution provider, optionally pinned to one GPU device index.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn build_cuda_provider(adapter: Option<i32>) -> ort::ep::ExecutionProviderDispatch {
+    let mut provider = ort::ep::CUDA::default();
+    if let Some(device_id) = adapter {
+        provider = provider.with_device_id(device_id);
+    }
+    provider.build().error_on_failure()
+}
+
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn coreml_cache_dir() -> Option<PathBuf> {
-    let dir = if let Some(dir) = env::var_os("BEN3_COREML_CACHE").filter(|value| !value.is_empty())
+    let dir = if let Some(dir) =
+        env_non_empty("ALPHACUT_COREML_CACHE").or_else(|| env_non_empty("BEN3_COREML_CACHE"))
     {
-        PathBuf::from(dir)
+        dir
     } else {
         PathBuf::from(env::var_os("HOME")?)
             .join("Library")
             .join("Caches")
-            .join("BEN3 Cutout")
+            .join("AlphaCut-maxxing")
             .join("coreml-cache")
     };
     std::fs::create_dir_all(&dir).ok()?;
@@ -473,13 +544,13 @@ fn environment(config: &Config) -> Result<Environment> {
     }
     ensure!(
         runtime.is_file(),
-        "ONNX Runtime library is missing: {}. Use the runtime bundled with BEN3 Cutout or set BEN3_ORT.",
+        "ONNX Runtime library is missing: {}. Use the runtime bundled with AlphaCut-maxxing or set ALPHACUT_ORT.",
         runtime.display()
     );
     let environment = ort::init_from(&runtime)
         .with_context(|| format!("Failed to load ONNX Runtime from {}", runtime.display()))?;
     let environment = environment
-        .with_name("BEN3 Cutout")
+        .with_name("AlphaCut-maxxing")
         .with_telemetry(false)
         .build()?;
     *slot = Some((runtime, environment.clone()));
@@ -532,8 +603,14 @@ fn open_session(
                 .with_execution_providers([build_coreml_provider(coreml_cache_dir().as_deref())])
                 .map_err(ort::Error::<()>::from)?;
         }
-        #[cfg(not(any(windows, target_os = "macos")))]
-        bail!("GPU acceleration requires Windows DirectML or macOS CoreML");
+        #[cfg(target_os = "linux")]
+        {
+            builder = builder
+                .with_execution_providers([build_cuda_provider(config.adapter)])
+                .map_err(ort::Error::<()>::from)?;
+        }
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+        bail!("GPU acceleration requires Windows DirectML, macOS CoreML, or Linux CUDA");
     }
     builder
         .commit_from_file(model)
@@ -542,7 +619,7 @@ fn open_session(
 
 fn model_size(session: &Session) -> Result<u32> {
     let ([input], [output]) = (session.inputs(), session.outputs()) else {
-        bail!("Expected the BEN3 Cutout ONNX graph with one input and one output");
+        bail!("Expected the AlphaCut-maxxing ONNX graph with one input and one output");
     };
     let ValueType::Tensor {
         ty: TensorElementType::Float32,

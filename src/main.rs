@@ -5,13 +5,16 @@ use std::{
     path::PathBuf,
 };
 
+use alphacut_maxxing::{Backend, Config, CutOptions, Engine, Job};
 use anyhow::{Context, Result, ensure};
-use ben3_cutout::{Backend, Config, CutOptions, Engine, Job};
 use clap::{Args, Parser, Subcommand};
 use serde_json::json;
 
 #[derive(Parser)]
-#[command(version, about = "Remove image backgrounds locally with BEN3")]
+#[command(
+    version,
+    about = "AlphaCut-maxxing: remove image backgrounds locally with BEN3"
+)]
 struct Cli {
     #[command(flatten)]
     engine: EngineArgs,
@@ -21,9 +24,13 @@ struct Cli {
 
 #[derive(Args)]
 struct EngineArgs {
-    #[arg(long, global = true, env = "BEN3_MODEL")]
+    /// Path to the BEN3 segmentation model. `Config` also resolves the `ALPHACUT_MODEL`
+    /// environment variable, falling back to the legacy `BEN3_MODEL`.
+    #[arg(long, global = true)]
     model: Option<PathBuf>,
-    #[arg(long, global = true, env = "BEN3_ORT")]
+    /// Path to the ONNX Runtime shared library. `Config` also resolves the
+    /// `ALPHACUT_ORT` environment variable, falling back to the legacy `BEN3_ORT`.
+    #[arg(long, global = true)]
     ort: Option<PathBuf>,
     #[arg(long, global = true, value_enum, default_value = "auto")]
     backend: Backend,
@@ -63,7 +70,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     /// Add or remove the right-click menu integration.
     Menu {
         #[command(subcommand)]
@@ -80,7 +87,7 @@ enum Command {
     },
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 #[derive(Subcommand)]
 enum MenuAction {
     /// Register the right-click integration for the current user.
@@ -95,11 +102,11 @@ enum MenuAction {
     Status,
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 const DESKTOP_EXECUTABLE: &str = if cfg!(windows) {
-    "ben3-cutout-desktop.exe"
+    "alphacut-desktop.exe"
 } else {
-    "ben3-cutout-desktop"
+    "alphacut-desktop"
 };
 
 fn main() -> Result<()> {
@@ -146,7 +153,7 @@ fn main() -> Result<()> {
         }
         Command::Mcp => mcp::serve(config),
         Command::Doctor { json } => doctor(config, json),
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         Command::Menu { action } => menu_action(action),
         Command::Flect {
             manifest,
@@ -176,7 +183,7 @@ fn main() -> Result<()> {
 }
 
 fn doctor(config: Config, json: bool) -> Result<()> {
-    let report = ben3_cutout::diagnose(&config);
+    let report = alphacut_maxxing::diagnose(&config);
     if json {
         let mut value = serde_json::to_value(&report)?;
         let object = value
@@ -184,11 +191,11 @@ fn doctor(config: Config, json: bool) -> Result<()> {
             .context("Doctor report must serialize to a JSON object")?;
         object.insert(
             "menu_installed".to_owned(),
-            ben3_cutout::menu::is_installed().into(),
+            alphacut_maxxing::menu::is_installed().into(),
         );
         object.insert(
             "menu_name".to_owned(),
-            ben3_cutout::menu::platform_menu_name().into(),
+            alphacut_maxxing::menu::platform_menu_name().into(),
         );
         println!("{value}");
         return Ok(());
@@ -230,8 +237,8 @@ fn doctor(config: Config, json: bool) -> Result<()> {
     );
     println!(
         "Context menu: {} ({})",
-        ben3_cutout::menu::platform_menu_name(),
-        if ben3_cutout::menu::is_installed() {
+        alphacut_maxxing::menu::platform_menu_name(),
+        if alphacut_maxxing::menu::is_installed() {
             "installed"
         } else {
             "not installed"
@@ -246,32 +253,33 @@ fn doctor(config: Config, json: bool) -> Result<()> {
     Ok(())
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn menu_action(action: MenuAction) -> Result<()> {
     match action {
         MenuAction::Install { desktop } => {
             let exe = std::env::current_exe()?;
             // Resolve symlinks so a symlinked CLI binary still finds its sibling
             // desktop executable, then drop any `\\?\` verbatim prefix.
-            let exe =
-                ben3_cutout::strip_windows_verbatim(std::fs::canonicalize(&exe).unwrap_or(exe));
+            let exe = alphacut_maxxing::strip_windows_verbatim(
+                std::fs::canonicalize(&exe).unwrap_or(exe),
+            );
             let desktop = desktop.unwrap_or_else(|| exe.with_file_name(DESKTOP_EXECUTABLE));
-            ben3_cutout::menu::install(&desktop)?;
+            alphacut_maxxing::menu::install(&desktop)?;
             println!(
                 "{} installed for the current user. {}",
-                ben3_cutout::menu::platform_menu_name(),
-                ben3_cutout::menu::install_hint()
+                alphacut_maxxing::menu::platform_menu_name(),
+                alphacut_maxxing::menu::install_hint()
             );
         }
         MenuAction::Uninstall => {
-            ben3_cutout::menu::uninstall()?;
-            println!("{} removed.", ben3_cutout::menu::platform_menu_name());
+            alphacut_maxxing::menu::uninstall()?;
+            println!("{} removed.", alphacut_maxxing::menu::platform_menu_name());
         }
         MenuAction::Status => {
             println!(
                 "{}: {}",
-                ben3_cutout::menu::platform_menu_name(),
-                if ben3_cutout::menu::is_installed() {
+                alphacut_maxxing::menu::platform_menu_name(),
+                if alphacut_maxxing::menu::is_installed() {
                     "installed"
                 } else {
                     "not installed"
@@ -367,7 +375,7 @@ mod tests {
 
     #[test]
     fn cut_accepts_negative_strength() {
-        let cli = Cli::parse_from(["ben3-cutout", "cut", "--strength", "-50", "photo.jpg"]);
+        let cli = Cli::parse_from(["alphacut", "cut", "--strength", "-50", "photo.jpg"]);
         let Command::Cut {
             inputs, strength, ..
         } = cli.command
@@ -380,7 +388,7 @@ mod tests {
 
     #[test]
     fn cut_rejects_out_of_range_strength() {
-        let result = Cli::try_parse_from(["ben3-cutout", "cut", "--strength", "150", "photo.jpg"]);
+        let result = Cli::try_parse_from(["alphacut", "cut", "--strength", "150", "photo.jpg"]);
         assert!(result.is_err());
     }
 }

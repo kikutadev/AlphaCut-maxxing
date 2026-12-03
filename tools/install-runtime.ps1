@@ -1,6 +1,6 @@
 param(
     [string]$Destination = $PSScriptRoot,
-    [string]$Cache = (Join-Path $env:LOCALAPPDATA 'BEN3 Cutout/runtime-cache')
+    [string]$Cache = (Join-Path $env:LOCALAPPDATA 'AlphaCut-maxxing/runtime-cache')
 )
 
 $ErrorActionPreference = 'Stop'

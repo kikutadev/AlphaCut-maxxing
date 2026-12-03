@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package BEN3 Cutout for macOS into "BEN3 Cutout.app".
+# Package AlphaCut-maxxing for macOS into "AlphaCut-maxxing.app".
 #
 # Mirrors tools/package-windows.ps1: stages a release layout from the cargo
 # release binaries, optionally bundles the pinned ONNX Runtime and an exported
@@ -8,13 +8,13 @@
 
 set -euo pipefail
 
-readonly APP_NAME='BEN3 Cutout.app'
+readonly APP_NAME='AlphaCut-maxxing.app'
 
 usage() {
     cat <<'USAGE'
 Usage: package-macos.sh [options]
 
-Assemble the macOS release package for BEN3 Cutout: a "BEN3 Cutout.app"
+Assemble the macOS release package for AlphaCut-maxxing: an "AlphaCut-maxxing.app"
 bundle with both executables, plus README, LICENSE and the runtime setup
 script.
 
@@ -22,7 +22,7 @@ Options:
   --model <path>      Exported BEN3 ONNX graph to bundle as
                       Contents/Resources/model/ben3-1024.onnx.
   --dest <path>       Package destination directory.
-                      Default: <repo root>/dist/ben3-cutout-macos
+                      Default: <repo root>/dist/alphacut-maxxing-macos
   --build-dir <dir>   Cargo release directory that contains the binaries.
                       Default: <repo root>/target/release
   --with-runtime      Install the pinned ONNX Runtime dylib into
@@ -55,7 +55,7 @@ REPO_ROOT="$(dirname "$SCRIPT_DIR")"
 APP_VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$REPO_ROOT/Cargo.toml" 2>/dev/null | head -n 1 || true)"
 APP_VERSION="${APP_VERSION:-0.1.0}"
 MODEL=''
-DEST="$REPO_ROOT/dist/ben3-cutout-macos"
+DEST="$REPO_ROOT/dist/alphacut-maxxing-macos"
 BUILD_DIR="$REPO_ROOT/target/release"
 WITH_RUNTIME=0
 MAKE_ZIP=0
@@ -104,7 +104,7 @@ fi
 if [ "$MAKE_ZIP" -eq 1 ] && [ -e "${DEST}.zip" ]; then
     die "Zip destination already exists: ${DEST}.zip"
 fi
-for BINARY in ben3-cutout ben3-cutout-desktop; do
+for BINARY in alphacut alphacut-desktop; do
     if [ ! -f "$BUILD_DIR/$BINARY" ]; then
         die "Missing $BUILD_DIR/$BINARY. Build both binaries with cargo build --locked --release"
     fi
@@ -135,9 +135,9 @@ if [ "$WITH_RUNTIME" -eq 1 ]; then
     mkdir -p "$FRAMEWORKS_DIR"
 fi
 
-cp "$BUILD_DIR/ben3-cutout-desktop" "$MACOS_DIR/ben3-cutout-desktop"
-cp "$BUILD_DIR/ben3-cutout" "$MACOS_DIR/ben3-cutout"
-chmod 755 "$MACOS_DIR/ben3-cutout-desktop" "$MACOS_DIR/ben3-cutout"
+cp "$BUILD_DIR/alphacut-desktop" "$MACOS_DIR/alphacut-desktop"
+cp "$BUILD_DIR/alphacut" "$MACOS_DIR/alphacut"
+chmod 755 "$MACOS_DIR/alphacut-desktop" "$MACOS_DIR/alphacut"
 
 cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -147,19 +147,21 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleIdentifier</key>
-    <string>dev.studioyebisu.ben3-cutout</string>
+    <string>dev.studioyebisu.alphacut-maxxing</string>
     <key>CFBundleName</key>
-    <string>BEN3 Cutout</string>
+    <string>AlphaCut-maxxing</string>
     <key>CFBundleDisplayName</key>
-    <string>BEN3 Cutout</string>
+    <string>AlphaCut-maxxing</string>
     <key>CFBundleExecutable</key>
-    <string>ben3-cutout-desktop</string>
+    <string>alphacut-desktop</string>
     <key>CFBundleVersion</key>
     <string>${APP_VERSION}</string>
     <key>CFBundleShortVersionString</key>
     <string>${APP_VERSION}</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>CFBundleIconFile</key>
+    <string>icon.icns</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>LSMinimumSystemVersion</key>
@@ -172,6 +174,7 @@ cp "$SCRIPT_DIR/install-runtime-macos.sh" "$RESOURCES_DIR/install-runtime-macos.
 chmod 755 "$RESOURCES_DIR/install-runtime-macos.sh"
 cp "$REPO_ROOT/README.md" "$REPO_ROOT/README.ja.md" "$RESOURCES_DIR/"
 cp "$REPO_ROOT/LICENSE" "$RESOURCES_DIR/LICENSE"
+cp "$REPO_ROOT/assets/icon.icns" "$RESOURCES_DIR/icon.icns"
 cp "$REPO_ROOT/licenses/BEN3-MIT.txt" "$LICENSES_DIR/BEN3-MIT.txt"
 cp "$REPO_ROOT/licenses/DINOv3.md" "$LICENSES_DIR/DINOv3.md"
 cp "$REPO_ROOT/licenses/THIRD-PARTY-NOTICES.md" "$LICENSES_DIR/THIRD-PARTY-NOTICES.md"
@@ -209,8 +212,8 @@ if command -v codesign >/dev/null 2>&1; then
             codesign --force --sign - "$DYLIB"
         done
     fi
-    codesign --force --sign - "$MACOS_DIR/ben3-cutout"
-    codesign --force --sign - "$MACOS_DIR/ben3-cutout-desktop"
+    codesign --force --sign - "$MACOS_DIR/alphacut"
+    codesign --force --sign - "$MACOS_DIR/alphacut-desktop"
     codesign --force --sign - "$APP_DIR"
 fi
 

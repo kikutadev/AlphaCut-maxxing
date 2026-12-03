@@ -7,7 +7,7 @@ use std::{
     thread,
 };
 
-use ben3_cutout::{
+use alphacut_maxxing::{
     Backend, Config, CutOptions, Cutout, Engine, Job, MAX_STRENGTH, MIN_STRENGTH,
     SUPPORTED_EXTENSIONS, adjust_mask, load_image, menu, quantize_mask_u16, recompose_and_save_png,
     sample_mask_for_dimensions,
@@ -29,19 +29,6 @@ const DROP_LIMIT: usize = 65;
 
 /// How many directory levels below a dropped folder are searched for images.
 const DROP_DEPTH: usize = 3;
-
-/// Geometry and palette of the generated 64x64 window icon, matching the empty-state
-/// mark: a dark-purple rounded tile with a lavender border and a 3x3 checkerboard.
-const ICON_SIZE: usize = 64;
-const ICON_CENTER: f32 = 32.0;
-const ICON_TILE_HALF: f32 = 28.0;
-const ICON_TILE_RADIUS: f32 = 13.0;
-const ICON_BORDER_WIDTH: f32 = 2.0;
-const ICON_EMBLEM_MIN: f32 = 20.0;
-const ICON_EMBLEM_CELL: f32 = 8.0;
-const ICON_EMBLEM_CELLS: usize = 3;
-const ICON_PURPLE: [u8; 3] = [57, 48, 78];
-const ICON_LAVENDER: [u8; 3] = [210, 192, 255];
 
 struct Batch {
     config: Config,
@@ -139,7 +126,7 @@ pub fn run() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "BEN3 Cutout",
+        "AlphaCut-maxxing",
         options,
         Box::new(move |creation| {
             let ctx = &creation.egui_ctx;
@@ -202,7 +189,7 @@ impl Studio {
         self.busy = self.worker.send(WorkerRequest::Batch(batch)).is_ok();
         if !self.busy {
             self.notice = Some((
-                "The inference worker stopped. Restart BEN3 Cutout.".to_owned(),
+                "The inference worker stopped. Restart AlphaCut-maxxing".to_owned(),
                 ERROR,
             ));
         }
@@ -233,7 +220,7 @@ impl Studio {
         self.busy = self.worker.send(WorkerRequest::Batch(batch)).is_ok();
         if !self.busy {
             self.notice = Some((
-                "The inference worker stopped. Restart BEN3 Cutout.".to_owned(),
+                "The inference worker stopped. Restart AlphaCut-maxxing".to_owned(),
                 ERROR,
             ));
         }
@@ -390,7 +377,7 @@ impl Studio {
                 );
             });
 
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             {
                 ui.horizontal_wrapped(|ui| {
                     if ui
@@ -400,13 +387,13 @@ impl Studio {
                         let result = std::env::current_exe()
                             .map_err(anyhow::Error::from)
                             .and_then(|exe| {
-                                let exe = ben3_cutout::strip_windows_verbatim(
+                                let exe = alphacut_maxxing::strip_windows_verbatim(
                                     std::fs::canonicalize(&exe).unwrap_or(exe),
                                 );
                                 #[cfg(target_os = "macos")]
                                 anyhow::ensure!(
                                     !exe.to_string_lossy().contains("/AppTranslocation/"),
-                                    "Move BEN3 Cutout.app to Applications before adding the Quick Action."
+                                    "Move AlphaCut-maxxing.app to Applications before adding the Quick Action."
                                 );
                                 menu::install(&exe)
                             });
@@ -431,7 +418,7 @@ impl Studio {
                 ui.label(RichText::new(menu::install_hint()).color(MUTED).size(12.0));
             }
 
-            #[cfg(not(any(windows, target_os = "macos")))]
+            #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
             {
                 ui.label(RichText::new(menu::install_hint()).color(MUTED).size(12.0));
             }
@@ -734,7 +721,7 @@ impl Studio {
                 ctx.request_repaint();
             } else {
                 self.notice = Some((
-                    "The inference worker stopped. Restart BEN3 Cutout.".to_owned(),
+                    "The inference worker stopped. Restart AlphaCut-maxxing".to_owned(),
                     ERROR,
                 ));
             }
@@ -775,7 +762,7 @@ impl eframe::App for Studio {
             .frame(egui::Frame::new().fill(BACKGROUND).inner_margin(24.0))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.heading(RichText::new("BEN3 Cutout").size(30.0).strong());
+                    ui.heading(RichText::new("AlphaCut-maxxing").size(30.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                         ui.toggle_value(&mut self.settings, "Settings");
                     });
@@ -1048,75 +1035,16 @@ fn is_generated_cutout_stem(stem: &str) -> bool {
     !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// Generates the 64x64 RGBA window icon: a dark-purple rounded tile with a crisp
-/// lavender border and the 3x3 cutout checkerboard emblem from the empty state.
+/// Decodes the embedded 64x64 app icon into RGBA data for the window icon.
 fn app_icon() -> egui::IconData {
-    let mut rgba = vec![0_u8; ICON_SIZE * ICON_SIZE * 4];
-    for (index, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let px = (index % ICON_SIZE) as f32 + 0.5;
-        let py = (index / ICON_SIZE) as f32 + 0.5;
-        let tile = rounded_square_distance(
-            px,
-            py,
-            ICON_CENTER,
-            ICON_CENTER,
-            ICON_TILE_HALF,
-            ICON_TILE_RADIUS,
-        );
-        let coverage = (0.5 - tile).clamp(0.0, 1.0);
-        if coverage <= 0.0 {
-            // Outside the tile: keep the tile color in the transparent pixels so the
-            // icon does not fringe when the system scales it down.
-            pixel[..3].copy_from_slice(&ICON_PURPLE);
-            pixel[3] = 0;
-            continue;
-        }
-        let fill = (0.5 - tile - ICON_BORDER_WIDTH).clamp(0.0, 1.0);
-        let color = lerp_color(ICON_LAVENDER, emblem_color(px, py), fill);
-        pixel[..3].copy_from_slice(&color);
-        pixel[3] = (coverage * 255.0).round() as u8;
-    }
+    let image = image::load_from_memory(include_bytes!("../assets/icon-64.png"))
+        .expect("embedded icon-64.png is valid")
+        .into_rgba8();
     egui::IconData {
-        width: ICON_SIZE as u32,
-        height: ICON_SIZE as u32,
-        rgba,
+        width: image.width(),
+        height: image.height(),
+        rgba: image.into_raw(),
     }
-}
-
-/// Emblem checkerboard color for a pixel: lavender on the filled cells of the 3x3
-/// grid, tile purple everywhere else.
-fn emblem_color(px: f32, py: f32) -> [u8; 3] {
-    let emblem_max = ICON_EMBLEM_MIN + ICON_EMBLEM_CELLS as f32 * ICON_EMBLEM_CELL;
-    let in_emblem =
-        (ICON_EMBLEM_MIN..emblem_max).contains(&px) && (ICON_EMBLEM_MIN..emblem_max).contains(&py);
-    if !in_emblem {
-        return ICON_PURPLE;
-    }
-    let cell_x = ((px - ICON_EMBLEM_MIN) / ICON_EMBLEM_CELL) as usize;
-    let cell_y = ((py - ICON_EMBLEM_MIN) / ICON_EMBLEM_CELL) as usize;
-    if (cell_x + cell_y).is_multiple_of(2) {
-        ICON_LAVENDER
-    } else {
-        ICON_PURPLE
-    }
-}
-
-/// Linearly interpolates between two RGB colors; `t = 1.0` returns `to`.
-fn lerp_color(from: [u8; 3], to: [u8; 3], t: f32) -> [u8; 3] {
-    let channel = |index: usize| {
-        (from[index] as f32 + (to[index] as f32 - from[index] as f32) * t).round() as u8
-    };
-    [channel(0), channel(1), channel(2)]
-}
-
-/// Signed distance from a point to a rounded square centered on `(cx, cy)` with the
-/// given half extent and corner radius; negative inside the shape.
-fn rounded_square_distance(px: f32, py: f32, cx: f32, cy: f32, half: f32, radius: f32) -> f32 {
-    let qx = (px - cx).abs() - (half - radius);
-    let qy = (py - cy).abs() - (half - radius);
-    let ox = qx.max(0.0);
-    let oy = qy.max(0.0);
-    (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - radius
 }
 
 /// Opens the folder containing `path` in the platform file manager, highlighting the
@@ -1127,7 +1055,7 @@ fn reveal_output(path: &Path) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     // Verbatim `\\?\...` paths make explorer's /select highlight fail, and its
     // argument parser is quirky, so pass the select clause as one raw argument.
-    let clean = ben3_cutout::strip_windows_verbatim(path.to_path_buf());
+    let clean = alphacut_maxxing::strip_windows_verbatim(path.to_path_buf());
     if clean.is_file() {
         let text = clean.display().to_string();
         if !text.contains('"') {

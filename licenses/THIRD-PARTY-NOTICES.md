@@ -1,10 +1,10 @@
-# Third-party notices for BEN3 Cutout
+# Third-party notices for AlphaCut-maxxing
 
-This document lists the third-party fonts, code, models and runtime libraries that BEN3 Cutout embeds, links against or ships with, and where the full license texts live. It ships inside both release packages (`ben3-cutout-win-x64.zip` and `ben3-cutout-macos-arm64.zip`). The application source itself is MIT licensed (see `LICENSE` in the source repository).
+This document lists the third-party fonts, code, models and runtime libraries that AlphaCut-maxxing embeds, links against or ships with, and where the full license texts live. It ships inside all three release packages (`alphacut-maxxing-win-x64.zip`, `alphacut-maxxing-macos-arm64.zip` and `alphacut-maxxing-linux-x64.tar.gz`). The application source itself is MIT licensed (see `LICENSE` in the source repository).
 
 ## Embedded fonts
 
-`ben3-cutout-desktop` compiles the default font set from `eframe` / `epaint_default_fonts` into the binary, so text renders even on a system without usable fonts.
+`alphacut-desktop` compiles the default font set from `eframe` / `epaint_default_fonts` into the binary, so text renders even on a system without usable fonts.
 
 | Font | License |
 | --- | --- |
@@ -40,6 +40,6 @@ The following notice files cover the model, the Flect integration and the bundle
 | `licenses/DINOv3.md` | The DINOv3 encoder inside the BEN3 model | See the file for terms |
 | `licenses/Flect-Apache-2.0.txt` | The Flect batch integration patch under `integrations/flect/` | Apache-2.0 |
 | `Windows-ML-LICENSE.txt`, `Windows-ML-ThirdPartyNotices.txt` | The Windows ML runtime bundle (`onnxruntime.dll` + `DirectML.dll`) staged by `install-runtime.ps1` | Microsoft Windows ML license terms |
-| `ONNXRuntime-LICENSE.txt`, `ONNXRuntime-ThirdPartyNotices.txt` | The ONNX Runtime library (`libonnxruntime.dylib`) staged by `install-runtime-macos.sh` | MIT |
+| `ONNXRuntime-LICENSE.txt`, `ONNXRuntime-ThirdPartyNotices.txt` | The ONNX Runtime 1.31.1 libraries staged by `install-runtime-macos.sh` (`libonnxruntime.dylib`) and by `install-runtime-linux.sh` (`libonnxruntime.so` and `libonnxruntime_providers_shared.so`) | MIT |
 
-The Windows ML runtime is supplied and licensed by Microsoft separately from this project. Any bundle that ships a runtime must carry the matching license and notice files above, and any distribution of the model or its ONNX derivatives must carry the BEN3 and DINOv3 notices.
+The Windows ML runtime is supplied and licensed by Microsoft separately from this project. The Linux tarball bundles MIT-licensed ONNX Runtime 1.31.1 CPU libraries (`libonnxruntime.so` and `libonnxruntime_providers_shared.so`) staged by `install-runtime-linux.sh`, covered by the ONNX Runtime notice row above. Any bundle that ships a runtime must carry the matching license and notice files above, and any distribution of the model or its ONNX derivatives must carry the BEN3 and DINOv3 notices.

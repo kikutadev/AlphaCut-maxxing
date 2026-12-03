@@ -1,0 +1,644 @@
+{
+  "scope": "Apple M1 Max 32 GB, 1024px model. Same Rust preprocessing/composition/PNG save in released ORT CLI, prior integrated MLX CLI (commit 2fb88b9) and research native Core ML Rust example. Two identical 1280x720 inputs, 3 repeats each, median excludes first per image; sequential cases, not randomized, on shared host. Native model precompiled, ORT caches preexisting except qkv first compile. QKV first compile and original ORT initialization overlapped CPU-only model conversion; cold wall not a controlled comparison. Process footprint is not total system or GPU memory (Core ML allocations may live in system services); no cross-backend total-memory claim. Native FP32 uses 3 static mask heads and selection, MLX uses only selected head. Precision-changing native models rejected based on raw alpha. No ground-truth accuracy claim.",
+  "macos": "27.2",
+  "environment": {
+    "onnxruntime": "1.31.1",
+    "coremltools": "9.0",
+    "torch": "2.15.0 (newer than coremltools tested version)",
+    "transformers": "5.25.1",
+    "onnx": "1.23.2",
+    "mlx-rs": "0.34.0"
+  },
+  "model_provenance": {
+    "fp32": {
+      "Data/com.apple.CoreML/model.mlmodel": "921525552e04f2459af8c436f0941e7070e3555c71a8942d1a5e92817ad801a9",
+      "Data/com.apple.CoreML/weights/weight.bin": "2b4eed54000bb631c924141547010bacaf9f5e80a58244c9343e3690d3bbf938",
+      "Manifest.json": "899fac04c3adc0e679dc93b25b3910318b5fe8961af06aec0cb4591f89cdf871"
+    },
+    "fp16": {
+      "Data/com.apple.CoreML/model.mlmodel": "dec6b7b3716678c8c5c8ef9fd6fbc720501573c22ac6ae5479804c42272a6a56",
+      "Data/com.apple.CoreML/weights/weight.bin": "affb2c5335c085ed5f95e03032f7ee5c4f6d675a9d565e8502483c35acf96baf",
+      "Manifest.json": "7a4ff52079b49fe646edfceaebdd0837f45b22fb06ccd6da813ddfb75e83530b"
+    },
+    "source": {
+      "repo_commit": "852e1a702beec9ab1d2fed2f09c9e36899f14c4e",
+      "weights_sha256": "c88a519487f0579d5c0a641209b2db73e9de8d7cc660b1b655c3962c44cbd01c",
+      "repo": "https://github.com/PramaLLC/BEN3"
+    },
+    "mixed": {
+      "Data/com.apple.CoreML/model.mlmodel": "51044b584eccfa5a833cd83e0a1faef15f4e940bc38961dce63fd4815139df9a",
+      "Data/com.apple.CoreML/weights/weight.bin": "e5ac5c373b27946c318299a98d413bdb369a0751e8a8099a44b0fd94c6db0f0a",
+      "Manifest.json": "040821050e3c13c6dc6fa7e62723bf58a0c05d97ffe531f5fa03074ff1859024"
+    }
+  },
+  "end_to_end": {
+    "mlx-fp16": {
+      "case": "mlx-fp16",
+      "device": "mlx",
+      "model": "model.fp16.safetensors",
+      "model_sha256": "8fc585df512594fd77fec66cc26b814c462004bdf0aa268554991fa1c4371214",
+      "cli_sha256": "d3d51d3c766faa3cd82f9adcafa0abda10cf09b08e3a1c82be2ba84db6adbf8d",
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6"
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0"
+        }
+      ],
+      "timings_ms": [
+        695,
+        366,
+        360,
+        361,
+        364,
+        359
+      ],
+      "warm_median_ms": 362.0,
+      "wall_seconds": 2.6090953340753913,
+      "non_cut_wall_ms": 104.09533407539129,
+      "peak_footprint_bytes": 4624533040,
+      "max_rss_bytes": 318111744,
+      "quality": [
+        {
+          "image": "person.png",
+          "mae_8bit": 0.0055110677083333335,
+          "max_error_8bit": 5,
+          "iou": 0.9999596163553761
+        },
+        {
+          "image": "cat.png",
+          "mae_8bit": 0.006778428819444444,
+          "max_error_8bit": 9,
+          "iou": 0.9999238458640288
+        }
+      ]
+    },
+    "mlx-fp32": {
+      "case": "mlx-fp32",
+      "device": "mlx",
+      "model": "model.fp32.safetensors",
+      "model_sha256": "cbb006febe7f97f0aa2e453e47778d919f5b0622e5d8d82548ef476ba49c88e7",
+      "cli_sha256": "d3d51d3c766faa3cd82f9adcafa0abda10cf09b08e3a1c82be2ba84db6adbf8d",
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6"
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0"
+        }
+      ],
+      "timings_ms": [
+        829,
+        501,
+        499,
+        493,
+        495,
+        497
+      ],
+      "warm_median_ms": 498.0,
+      "wall_seconds": 3.4454234167933464,
+      "non_cut_wall_ms": 131.4234167933464,
+      "peak_footprint_bytes": 8601750000,
+      "max_rss_bytes": 608256000,
+      "quality": [
+        {
+          "image": "person.png",
+          "mae_8bit": 4.340277777777778e-06,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        },
+        {
+          "image": "cat.png",
+          "mae_8bit": 8.680555555555556e-06,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        }
+      ]
+    },
+    "native-fp32-fast": {
+      "case": "native-fp32-fast",
+      "device": "native-coreml",
+      "model": "ben3-fp32.mlmodelc",
+      "model_sha256": null,
+      "cli_sha256": "753541c1ffdd26484c3c6603647d3b46048ed8bb7afc3c609af465cac76a320c",
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6"
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0"
+        }
+      ],
+      "timings_ms": [
+        636,
+        477,
+        479,
+        472,
+        473,
+        474
+      ],
+      "warm_median_ms": 475.5,
+      "wall_seconds": 3.7475458327680826,
+      "non_cut_wall_ms": 736.5458327680826,
+      "peak_footprint_bytes": 1004864904,
+      "max_rss_bytes": 1041727488,
+      "quality": [
+        {
+          "image": "person.png",
+          "mae_8bit": 5.4253472222222224e-06,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        },
+        {
+          "image": "cat.png",
+          "mae_8bit": 8.680555555555556e-06,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        }
+      ],
+      "model_load_ms": 710
+    },
+    "native-fp32": {
+      "case": "native-fp32",
+      "device": "native-coreml",
+      "model": "ben3-fp32.mlmodelc",
+      "model_sha256": null,
+      "cli_sha256": "753541c1ffdd26484c3c6603647d3b46048ed8bb7afc3c609af465cac76a320c",
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6"
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0"
+        }
+      ],
+      "timings_ms": [
+        637,
+        476,
+        472,
+        473,
+        476,
+        472
+      ],
+      "warm_median_ms": 474.0,
+      "wall_seconds": 3.1782073341310024,
+      "non_cut_wall_ms": 172.20733413100243,
+      "peak_footprint_bytes": 948454720,
+      "max_rss_bytes": 891092992,
+      "quality": [
+        {
+          "image": "person.png",
+          "mae_8bit": 5.4253472222222224e-06,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        },
+        {
+          "image": "cat.png",
+          "mae_8bit": 8.680555555555556e-06,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        }
+      ],
+      "model_load_ms": 148
+    },
+    "ort-fold": {
+      "case": "ort-fold",
+      "device": "coreml",
+      "model": "fold.onnx",
+      "model_sha256": "58a74f6d59e1756e94775ec92b419d2cf68cb4be058fa696e220131e4a486dcf",
+      "cli_sha256": "92c472eb8c80f1dd46c50443771b2ea995615eb6a41ee03f22f03127aa7ef9dc",
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6"
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0"
+        }
+      ],
+      "timings_ms": [
+        1684,
+        1029,
+        964,
+        966,
+        968,
+        991
+      ],
+      "warm_median_ms": 979.5,
+      "wall_seconds": 35.45545799983665,
+      "non_cut_wall_ms": 28853.457999836653,
+      "peak_footprint_bytes": 5518578968,
+      "max_rss_bytes": 6314819584,
+      "quality": [
+        {
+          "image": "person.png",
+          "mae_8bit": 4.340277777777778e-06,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        },
+        {
+          "image": "cat.png",
+          "mae_8bit": 1.0850694444444445e-05,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        }
+      ]
+    },
+    "ort-neg": {
+      "case": "ort-neg",
+      "device": "coreml",
+      "model": "neg.onnx",
+      "model_sha256": "454eaf4092521ad446166e50df36238f2a7845b01be46cd040b31df221b00fd3",
+      "cli_sha256": "92c472eb8c80f1dd46c50443771b2ea995615eb6a41ee03f22f03127aa7ef9dc",
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6"
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0"
+        }
+      ],
+      "timings_ms": [
+        1268,
+        991,
+        974,
+        969,
+        968,
+        959
+      ],
+      "warm_median_ms": 971.0,
+      "wall_seconds": 35.07539641670883,
+      "non_cut_wall_ms": 28946.396416708827,
+      "peak_footprint_bytes": 5518775576,
+      "max_rss_bytes": 6360416256,
+      "quality": [
+        {
+          "image": "person.png",
+          "mae_8bit": 4.340277777777778e-06,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        },
+        {
+          "image": "cat.png",
+          "mae_8bit": 1.0850694444444445e-05,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        }
+      ]
+    },
+    "ort-original": {
+      "case": "ort-original",
+      "device": "coreml",
+      "model": "ben3-1024.onnx",
+      "model_sha256": "015cdaa68d4c49b190b8fa8746a10f49229f5ea4b2e6eea539b42bd79d9ee9f6",
+      "cli_sha256": "92c472eb8c80f1dd46c50443771b2ea995615eb6a41ee03f22f03127aa7ef9dc",
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6"
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0"
+        }
+      ],
+      "timings_ms": [
+        1753,
+        1217,
+        1102,
+        1064,
+        1082,
+        1061
+      ],
+      "warm_median_ms": 1092.0,
+      "wall_seconds": 36.634789207950234,
+      "non_cut_wall_ms": 29355.789207950234,
+      "peak_footprint_bytes": 7637833104,
+      "max_rss_bytes": 5390303232,
+      "quality": [
+        {
+          "image": "person.png",
+          "mae_8bit": 4.340277777777778e-06,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        },
+        {
+          "image": "cat.png",
+          "mae_8bit": 1.0850694444444445e-05,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        }
+      ]
+    },
+    "ort-qkv": {
+      "case": "ort-qkv",
+      "device": "coreml",
+      "model": "qkv-fold.onnx",
+      "model_sha256": "c7ce273e4a80359184671ab4cddda11e8e881d5f4d80fa9dcc0a567c4b0fad5d",
+      "cli_sha256": "92c472eb8c80f1dd46c50443771b2ea995615eb6a41ee03f22f03127aa7ef9dc",
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6"
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0"
+        }
+      ],
+      "timings_ms": [
+        1335,
+        991,
+        966,
+        962,
+        963,
+        960
+      ],
+      "warm_median_ms": 964.5,
+      "wall_seconds": 122.87683770805597,
+      "non_cut_wall_ms": 116699.83770805597,
+      "peak_footprint_bytes": 6208640784,
+      "max_rss_bytes": 6716768256,
+      "quality": [
+        {
+          "image": "person.png",
+          "mae_8bit": 4.340277777777778e-06,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        },
+        {
+          "image": "cat.png",
+          "mae_8bit": 1.0850694444444445e-05,
+          "max_error_8bit": 1,
+          "iou": 1.0
+        }
+      ]
+    }
+  },
+  "inference_only": {
+    "cpu": {
+      "backend": "ort-cpu",
+      "model": "ben3-1024.onnx",
+      "load_seconds_including_import": 0.39591270918026567,
+      "rows": [
+        {
+          "image": "person.f32",
+          "times_ms": [
+            6722.781707998365,
+            6619.650542270392
+          ]
+        },
+        {
+          "image": "cat.f32",
+          "times_ms": [
+            6547.4074999801815,
+            6558.345874771476
+          ]
+        }
+      ],
+      "warm_median_ms": 6588.998208520934,
+      "peak_footprint_bytes": 4441657328,
+      "max_rss_bytes": 4473503744,
+      "raw_alpha_vs_cpu": []
+    },
+    "fp16": {
+      "backend": "native",
+      "model": "ben3-fp16.mlpackage",
+      "load_seconds_including_import": 12.596688583027571,
+      "rows": [
+        {
+          "image": "person.f32",
+          "times_ms": [
+            4208.534332923591,
+            1018.1512092240155,
+            930.2170001901686,
+            942.5750002264977
+          ]
+        },
+        {
+          "image": "cat.f32",
+          "times_ms": [
+            950.4951671697199,
+            945.898958016187,
+            942.8557078354061,
+            998.2407088391483
+          ]
+        }
+      ],
+      "warm_median_ms": 944.3773329257965,
+      "peak_footprint_bytes": 1072514608,
+      "max_rss_bytes": 790544384,
+      "raw_alpha_vs_cpu": [
+        {
+          "image": "person.png",
+          "mae": 0.7169579863548279,
+          "max_error": 1.0,
+          "iou": 0.2714391492957965
+        },
+        {
+          "image": "cat.png",
+          "mae": 0.7162768840789795,
+          "max_error": 1.0,
+          "iou": 0.27261835928458045
+        }
+      ]
+    },
+    "fp32": {
+      "backend": "native",
+      "model": "ben3-fp32.mlpackage",
+      "load_seconds_including_import": 4.4556764997541904,
+      "rows": [
+        {
+          "image": "person.f32",
+          "times_ms": [
+            1337.9790000617504,
+            443.7250420451164,
+            432.3110841214657,
+            433.95791715011
+          ]
+        },
+        {
+          "image": "cat.f32",
+          "times_ms": [
+            430.93483336269855,
+            432.18949995934963,
+            435.1550410501659,
+            434.1420838609338
+          ]
+        }
+      ],
+      "warm_median_ms": 434.0500005055219,
+      "peak_footprint_bytes": 1184319096,
+      "max_rss_bytes": 1341980672,
+      "raw_alpha_vs_cpu": [
+        {
+          "image": "person.png",
+          "mae": 3.96458190721205e-08,
+          "max_error": 2.562999725341797e-05,
+          "iou": 1.0
+        },
+        {
+          "image": "cat.png",
+          "mae": 5.707507710894788e-08,
+          "max_error": 6.383657455444336e-05,
+          "iou": 1.0
+        }
+      ]
+    },
+    "mixed": {
+      "backend": "native",
+      "model": "ben3-mixed.mlpackage",
+      "load_seconds_including_import": 6.300848834216595,
+      "rows": [
+        {
+          "image": "person.f32",
+          "times_ms": [
+            2393.366207834333,
+            968.5561251826584,
+            923.5860002227128,
+            898.700290825218
+          ]
+        },
+        {
+          "image": "cat.f32",
+          "times_ms": [
+            927.8020830824971,
+            941.3047917187214,
+            933.6854158900678,
+            935.9302083030343
+          ]
+        }
+      ],
+      "warm_median_ms": 934.8078120965511,
+      "peak_footprint_bytes": 1532905320,
+      "max_rss_bytes": 795213824,
+      "raw_alpha_vs_cpu": [
+        {
+          "image": "person.png",
+          "mae": 0.4637213945388794,
+          "max_error": 1.0,
+          "iou": 0.2043640695750645
+        },
+        {
+          "image": "cat.png",
+          "mae": 0.4652780294418335,
+          "max_error": 1.0,
+          "iou": 0.2042647061222958
+        }
+      ]
+    },
+    "cpu-showcase": {
+      "backend": "ort-cpu",
+      "model": "ben3-1024.onnx",
+      "load_seconds_including_import": 0.3596926252357662,
+      "rows": [
+        {
+          "image": "showcase.f32",
+          "times_ms": [
+            6516.157542355359,
+            6491.774625144899
+          ]
+        }
+      ],
+      "warm_median_ms": 6491.774625144899,
+      "peak_footprint_bytes": 4428501000,
+      "max_rss_bytes": 4460380160,
+      "raw_alpha_vs_cpu": []
+    },
+    "fp32-showcase": {
+      "backend": "native",
+      "model": "ben3-fp32.mlpackage",
+      "load_seconds_including_import": 3.01980104111135,
+      "rows": [
+        {
+          "image": "showcase.f32",
+          "times_ms": [
+            616.6457501240075,
+            434.95737528428435,
+            434.7602087073028
+          ]
+        }
+      ],
+      "warm_median_ms": 434.8587919957936,
+      "peak_footprint_bytes": 1165887072,
+      "max_rss_bytes": 1341325312,
+      "raw_alpha_vs_cpu": [
+        {
+          "image": "showcase-3subjects.png",
+          "mae": 1.8788912825584703e-07,
+          "max_error": 6.80088996887207e-05,
+          "iou": 1.0
+        }
+      ]
+    }
+  },
+  "native_fp32_compute_plan": {
+    "estimated_cost_weight": {
+      "GPU": 1.0000000000000022
+    },
+    "operator_counts": {
+      "GPU": {
+        "ios16.reduce_mean": 1,
+        "ios16.upsample_bilinear": 4,
+        "ios18.add": 55,
+        "ios18.concat": 46,
+        "ios18.conv": 36,
+        "ios18.conv_transpose": 3,
+        "ios18.gather": 1,
+        "ios18.gelu": 11,
+        "ios18.greater_equal": 1,
+        "ios18.layer_norm": 22,
+        "ios18.linear": 68,
+        "ios18.mul": 88,
+        "ios18.reduce_argmax": 1,
+        "ios18.relu": 20,
+        "ios18.reshape": 50,
+        "ios18.scaled_dot_product_attention": 11,
+        "ios18.sigmoid": 1,
+        "ios18.slice_by_index": 48,
+        "ios18.transpose": 49,
+        "select": 1,
+        "split": 22
+      }
+    },
+    "partition": "coreml-opt",
+    "preferred_counts": {
+      "GPU": 539,
+      "unreported": 946
+    }
+  },
+  "torch_fp32_check": {
+    "image": "person.png",
+    "mae": 4.688835630872745e-08,
+    "max_error": 3.546476364135742e-05,
+    "iou": 0.9999964511572776
+  },
+  "graph_nodes": {
+    "rope_rewrite": 1815,
+    "offline_fold": 692,
+    "qkv_fold": 681
+  },
+  "failed_experiments": {
+    "conditional_head_v1_v2": "Core ML Tools Torch frontend conversion of Int op failed (TypeError only 0-dimensional arrays can be converted to Python scalars). No native conditional model produced.",
+    "fp16": "IoU about .27; rejected",
+    "mixed": "IoU about .20; rejected",
+    "qkv": "No repeatable latency benefit; larger process footprint.",
+    "offline_fold": "No startup or warm latency improvement vs RoPE variant."
+  },
+  "additional_input": {
+    "name": "showcase-3subjects.png",
+    "sha256": "aa4caa45cc8e251bd2afefbb9bc475239b8793fe884527784707327020a803bc"
+  }
+}

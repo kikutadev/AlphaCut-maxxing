@@ -49,3 +49,16 @@ winreg = "0.56"
 lto = "thin"
 strip = "symbols"
 codegen-units = 1
+
+[features]
+native-coreml = ["dep:objc2", "dep:objc2-foundation", "dep:objc2-core-ml", "dep:block2"]
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+objc2 = { version = "0.6.5", optional = true }
+objc2-foundation = { version = "0.3.2", optional = true, default-features = false, features = ["std", "NSArray", "NSDictionary", "NSError", "NSString", "NSURL", "NSValue"] }
+objc2-core-ml = { version = "0.3.2", optional = true, default-features = false, features = ["std", "block2", "MLModel", "MLModelConfiguration", "MLMultiArray", "MLFeatureProvider", "MLFeatureValue", "MLDictionaryFeatureProvider", "MLOptimizationHints", "MLSpecializationStrategy"] }
+block2 = { version = "0.6.2", optional = true }
+
+[[example]]
+name = "native_coreml_cut"
+required-features = ["native-coreml"]

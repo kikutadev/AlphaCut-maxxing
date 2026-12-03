@@ -1,0 +1,3 @@
+# Core ML optimization (independent PR candidate)
+
+Optimize the existing ONNX/Core ML path before claiming MLX speedups. No PR submission. Preserve the official 1024px FP32 model contract and default non-macOS behavior. Compare identical image inputs, same Rust preprocessing/PNG output, warm and cold latency, footprint, ORT partitioning and alpha parity against original CPU output. First target the existing selected-head graph's dynamic convolution weights and RoPE Neg boundaries, then evaluate Core ML settings and direct MLProgram paths if useful. Keep precision-changing variants separate. Only promote measured improvements with quality evidence; keep MLX branch independent.

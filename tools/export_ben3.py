@@ -76,8 +76,14 @@ def select_mask_head(model):
             stacked = np.stack([numpy_helper.to_array(initializers[key]) for key in keys])
             bank = f"ben3/{stage}_{kind}_bank"
             selected = f"ben3/{stage}_{kind}"
+            shape = f"ben3/{stage}_{kind}_shape"
             new_weights.append(numpy_helper.from_array(stacked, bank))
-            new_nodes.append(helper.make_node("Gather", [bank, "ben3/head_index"], [selected]))
+            new_weights.append(numpy_helper.from_array(np.asarray(stacked.shape[1:], dtype=np.int64), shape))
+            # Under the CoreML EP the gathered weight reaches the Conv with an
+            # extra leading dimension (5D), so Reshape to the per-head shape to
+            # keep the rank fixed on every execution provider.
+            new_nodes.append(helper.make_node("Gather", [bank, "ben3/head_index"], [f"{selected}_gathered"]))
+            new_nodes.append(helper.make_node("Reshape", [f"{selected}_gathered", shape], [selected]))
             removed_weights.update(keys)
             stage_inputs.append(selected)
         convolution_inputs.append(stage_inputs)
@@ -143,8 +149,10 @@ def main():
         # tell apart every weights/size/head-selection combination. Pinned
         # ORT 1.31.1 reads COREML_CACHE_KEY in its CoreML EP check and only
         # accepts values of at most 64 alphanumeric characters, so keep a
-        # short lowercase hex digest.
-        cache_key = hashlib.sha256(f"{sha256_file(args.weights)}:{args.size}:{'selected' if args.selected_head else 'all'}".encode()).hexdigest()[:32]
+        # short lowercase hex digest. "selected-v2" marks the rank-pinned
+        # head graph so CoreML caches compiled from the earlier graph are
+        # not reused.
+        cache_key = hashlib.sha256(f"{sha256_file(args.weights)}:{args.size}:{'selected-v2' if args.selected_head else 'all'}".encode()).hexdigest()[:32]
         graph = onnx.load(partial)
         if args.selected_head:
             select_mask_head(graph)

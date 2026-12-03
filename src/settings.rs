@@ -69,8 +69,8 @@ pub fn config_path() -> Option<PathBuf> {
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn config_path() -> Option<PathBuf> {
     env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
         .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
         .map(|dir| dir.join("alphacut-maxxing").join("settings.json"))
 }

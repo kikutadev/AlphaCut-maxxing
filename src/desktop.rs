@@ -1074,7 +1074,7 @@ fn reveal_output(path: &Path) -> std::io::Result<()> {
 
 #[cfg(target_os = "macos")]
 fn reveal_output(path: &Path) -> std::io::Result<()> {
-    let child = if path.is_file() {
+    let mut child = if path.is_file() {
         std::process::Command::new("open")
             .arg("-R")
             .arg(path)
@@ -1092,7 +1092,7 @@ fn reveal_output(path: &Path) -> std::io::Result<()> {
 #[cfg(not(any(windows, target_os = "macos")))]
 fn reveal_output(path: &Path) -> std::io::Result<()> {
     let folder = path.parent().unwrap_or(Path::new("."));
-    let child = std::process::Command::new("xdg-open").arg(folder).spawn()?;
+    let mut child = std::process::Command::new("xdg-open").arg(folder).spawn()?;
     thread::spawn(move || {
         let _ = child.wait();
     });

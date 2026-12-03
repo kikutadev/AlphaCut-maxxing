@@ -444,9 +444,7 @@ fn user_data_dir() -> Result<PathBuf> {
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let base = env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|value| !value.is_empty())
+        let base = env_non_empty("XDG_DATA_HOME")
             .or_else(|| {
                 env::var_os("HOME").map(|home| PathBuf::from(home).join(".local").join("share"))
             })
@@ -477,9 +475,7 @@ fn legacy_user_data_dir() -> Result<PathBuf> {
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let base = env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|value| !value.is_empty())
+        let base = env_non_empty("XDG_DATA_HOME")
             .or_else(|| {
                 env::var_os("HOME").map(|home| PathBuf::from(home).join(".local").join("share"))
             })

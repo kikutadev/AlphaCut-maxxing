@@ -2,7 +2,6 @@
 //! and its required license sidecar files.
 
 use std::{
-    env,
     fs::{self, File, OpenOptions},
     io::{self, BufReader, Read, Write},
     path::{Path, PathBuf},
@@ -325,7 +324,7 @@ fn commit_partial_noclobber(partial: &Path, target: &Path) -> io::Result<()> {
 fn curl_executable() -> PathBuf {
     #[cfg(windows)]
     {
-        if let Some(root) = env::var_os("SystemRoot") {
+        if let Some(root) = std::env::var_os("SystemRoot") {
             let system_curl = PathBuf::from(root).join("System32").join("curl.exe");
             if system_curl.is_file() {
                 return system_curl;

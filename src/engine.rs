@@ -165,11 +165,18 @@ pub struct Engine {
 impl Engine {
     pub fn open(config: Config) -> Result<Self> {
         let model = config.model_path()?;
-        ensure!(
-            model.is_file(),
-            "BEN3 model is missing: {}. Run tools/prepare-model.ps1 (Windows) or tools/prepare-model.sh (macOS/Linux), select a model in Settings, or set ALPHACUT_MODEL.",
-            model.display()
-        );
+        if !model.is_file() {
+            if crate::has_custom_model_override(config.model.as_deref()) {
+                bail!(
+                    "Configured BEN3 model is missing at {}. Check --model, Settings, ALPHACUT_MODEL, or BEN3_MODEL.",
+                    model.display()
+                );
+            }
+            bail!(
+                "BEN3 model is missing at {}. Run `alphacut download-model`, run tools/prepare-model.ps1 (Windows) or tools/prepare-model.sh (macOS/Linux), select a model in Settings, or download it in the desktop app.",
+                model.display()
+            );
+        }
         let environment = environment(&config)?;
         let (session, device, fallback) = match config.backend {
             Backend::Cpu => (
@@ -391,7 +398,7 @@ pub fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
 }
 
 /// Reads an environment variable and maps an unset or empty value to `None`.
-fn env_non_empty(name: &str) -> Option<PathBuf> {
+pub(crate) fn env_non_empty(name: &str) -> Option<PathBuf> {
     env::var_os(name)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -424,7 +431,7 @@ fn platform_gpu_device() -> Option<Device> {
     }
 }
 
-fn user_data_dir() -> Result<PathBuf> {
+pub(crate) fn user_data_dir() -> Result<PathBuf> {
     #[cfg(windows)]
     {
         let base = env::var_os("LOCALAPPDATA")

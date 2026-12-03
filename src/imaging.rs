@@ -1,4 +1,5 @@
 use std::{
+    collections::VecDeque,
     ffi::OsString,
     fs::File,
     io::{BufReader, BufWriter, Write},
@@ -255,6 +256,345 @@ pub fn quantize_mask_u16(alpha: &[f32]) -> Vec<u16> {
         .collect()
 }
 
+/// Alpha at or above which a mask pixel counts as part of an object core.
+const CORE_THRESHOLD: u16 = 6554;
+
+/// A click may sit this many pixels away from the nearest core pixel.
+const SEED_SEARCH_RADIUS: isize = 12;
+
+/// Sub-threshold edge pixels within this many steps of a core join its object.
+const HALO_RADIUS: u8 = 10;
+
+/// How a clicked object rewrites the active cutout mask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObjectPickMode {
+    /// Erases every foreground object except the clicked one.
+    KeepOnly,
+    /// Brings the clicked object back from the base model mask.
+    AddFromBase,
+    /// Erases only the clicked object.
+    Remove,
+}
+
+/// Selects the object under a click and rewrites `active_mask` in place.
+///
+/// The nearest core pixel (`value >= CORE_THRESHOLD`) within
+/// `SEED_SEARCH_RADIUS` of the click seeds an 8-connected flood fill over the
+/// clicked core component. Every other core component gets its own label, and a
+/// short multi-source flood then pulls sub-threshold edge pixels into the
+/// neighbouring object so anti-aliased borders stay attached. Returns `true`
+/// when any active mask pixel changed, and `false` without touching
+/// `active_mask` when the inputs are invalid or no core pixel is near enough.
+pub fn pick_object_in_mask(
+    base_mask: &[u16],
+    active_mask: &mut [u16],
+    mask_size: u32,
+    norm_x: f32,
+    norm_y: f32,
+    mode: ObjectPickMode,
+) -> bool {
+    let stride = mask_size as usize;
+    let Some(plane) = stride.checked_mul(stride) else {
+        return false;
+    };
+    if plane == 0
+        || base_mask.len() != plane
+        || active_mask.len() != plane
+        || !norm_x.is_finite()
+        || !norm_y.is_finite()
+    {
+        return false;
+    }
+    // Reading the active mask through an immutable reborrow ends before the
+    // write-back pass below, so no copy of the source pixels is needed.
+    let source: &[u16] = if mode == ObjectPickMode::AddFromBase {
+        base_mask
+    } else {
+        &*active_mask
+    };
+
+    let span = mask_size as isize;
+    let last = (mask_size - 1) as f32;
+    let cx = (norm_x.clamp(0.0, 1.0) * last).round() as usize;
+    let cy = (norm_y.clamp(0.0, 1.0) * last).round() as usize;
+    let mut seed = None;
+    if source[cy * stride + cx] >= CORE_THRESHOLD {
+        seed = Some((cx, cy));
+    } else {
+        // Scanning in row order resolves equal distances the same way every time.
+        let mut best_distance = u32::MAX;
+        for dy in -SEED_SEARCH_RADIUS..=SEED_SEARCH_RADIUS {
+            let sy = cy as isize + dy;
+            if sy < 0 || sy >= span {
+                continue;
+            }
+            for dx in -SEED_SEARCH_RADIUS..=SEED_SEARCH_RADIUS {
+                let sx = cx as isize + dx;
+                if sx < 0 || sx >= span {
+                    continue;
+                }
+                if source[sy as usize * stride + sx as usize] < CORE_THRESHOLD {
+                    continue;
+                }
+                let distance = (dx * dx + dy * dy) as u32;
+                if distance < best_distance {
+                    best_distance = distance;
+                    seed = Some((sx as usize, sy as usize));
+                }
+            }
+        }
+    }
+    let Some((sx, sy)) = seed else {
+        return false;
+    };
+
+    // Pass 1 marks the clicked core component so soft edges can follow it.
+    let mut labels = vec![0u8; plane];
+    let mut queue = VecDeque::new();
+    labels[sy * stride + sx] = 1;
+    queue.push_back(sy * stride + sx);
+    while let Some(current) = queue.pop_front() {
+        let x = (current % stride) as isize;
+        let y = (current / stride) as isize;
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                if dx == 0 && dy == 0 {
+                    continue;
+                }
+                let nx = x + dx;
+                let ny = y + dy;
+                if nx < 0 || ny < 0 || nx >= span || ny >= span {
+                    continue;
+                }
+                let neighbor = ny as usize * stride + nx as usize;
+                if labels[neighbor] == 0 && source[neighbor] >= CORE_THRESHOLD {
+                    labels[neighbor] = 1;
+                    queue.push_back(neighbor);
+                }
+            }
+        }
+    }
+    // Remaining core components keep their own label and join the halo frontier.
+    for (index, &value) in source.iter().enumerate() {
+        if value >= CORE_THRESHOLD {
+            if labels[index] == 0 {
+                labels[index] = 2;
+            }
+            queue.push_back(index);
+        }
+    }
+    for _ in 0..HALO_RADIUS {
+        let wave = queue.len();
+        for _ in 0..wave {
+            let Some(current) = queue.pop_front() else {
+                break;
+            };
+            let label = labels[current];
+            let x = (current % stride) as isize;
+            let y = (current / stride) as isize;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    if dx == 0 && dy == 0 {
+                        continue;
+                    }
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    if nx < 0 || ny < 0 || nx >= span || ny >= span {
+                        continue;
+                    }
+                    let neighbor = ny as usize * stride + nx as usize;
+                    if labels[neighbor] == 0 && source[neighbor] > 0 {
+                        labels[neighbor] = label;
+                        queue.push_back(neighbor);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut changed = false;
+    match mode {
+        ObjectPickMode::KeepOnly => {
+            for (index, slot) in active_mask.iter_mut().enumerate() {
+                if labels[index] != 1 && *slot != 0 {
+                    *slot = 0;
+                    changed = true;
+                }
+            }
+        }
+        ObjectPickMode::Remove => {
+            for (index, slot) in active_mask.iter_mut().enumerate() {
+                if labels[index] == 1 && *slot != 0 {
+                    *slot = 0;
+                    changed = true;
+                }
+            }
+        }
+        ObjectPickMode::AddFromBase => {
+            for (index, slot) in active_mask.iter_mut().enumerate() {
+                if labels[index] == 1 && base_mask[index] > *slot {
+                    *slot = base_mask[index];
+                    changed = true;
+                }
+            }
+        }
+    }
+    changed
+}
+
+/// One erase or restore brush drag in normalized image coordinates.
+///
+/// The radius is relative to the shorter image side, so a fixed `radius_norm`
+/// paints a true circle on non-square images.
+#[derive(Clone, Copy, Debug)]
+pub struct BrushStroke {
+    /// Start of the drag in normalized image coordinates.
+    pub from: (f32, f32),
+    /// End of the drag in normalized image coordinates.
+    pub to: (f32, f32),
+    /// Brush radius relative to the shorter image side.
+    pub radius_norm: f32,
+    /// Displayed width of the image the coordinates refer to.
+    pub image_width: u32,
+    /// Displayed height of the image the coordinates refer to.
+    pub image_height: u32,
+    /// Erases toward zero when true and restores from the base mask when false.
+    pub erase: bool,
+}
+
+/// Applies one erase or restore brush drag to the active mask.
+///
+/// Erase lowers pixels toward zero and never raises them, restore raises pixels
+/// back toward the base mask and never paints over base background. Pixels
+/// within 65 percent of the radius are touched at full strength and the rest
+/// fall off smoothly toward the rim. Returns `true` when any active mask pixel
+/// changed, and `false` when the inputs are invalid.
+pub fn apply_brush_stroke(
+    base_mask: &[u16],
+    active_mask: &mut [u16],
+    mask_size: u32,
+    stroke: &BrushStroke,
+) -> bool {
+    let stride = mask_size as usize;
+    let Some(plane) = stride.checked_mul(stride) else {
+        return false;
+    };
+    if plane == 0
+        || base_mask.len() != plane
+        || active_mask.len() != plane
+        || !stroke.from.0.is_finite()
+        || !stroke.from.1.is_finite()
+        || !stroke.to.0.is_finite()
+        || !stroke.to.1.is_finite()
+        || !stroke.radius_norm.is_finite()
+        || stroke.radius_norm <= 0.0
+    {
+        return false;
+    }
+    let (fx, fy) = stroke.from;
+    let (tx, ty) = stroke.to;
+    let width = stroke.image_width.max(1) as f32;
+    let height = stroke.image_height.max(1) as f32;
+    let min_side = width.min(height);
+    // Scaling each axis by its side over the shorter side turns the radius into
+    // a true circle distance in the scaled space.
+    let scale_x = width / min_side;
+    let scale_y = height / min_side;
+    let radius = stroke.radius_norm;
+    let (ax, ay) = (fx * scale_x, fy * scale_y);
+    let (bx, by) = (tx * scale_x, ty * scale_y);
+    let span_f = mask_size as f32;
+    let lo_x = (ax.min(bx) - radius) / scale_x;
+    let hi_x = (ax.max(bx) + radius) / scale_x;
+    let lo_y = (ay.min(by) - radius) / scale_y;
+    let hi_y = (ay.max(by) + radius) / scale_y;
+    let min_x = ((lo_x * span_f - 0.5).ceil() as usize).min(stride - 1);
+    let max_x = ((hi_x * span_f - 0.5).floor() as usize).min(stride - 1);
+    let min_y = ((lo_y * span_f - 0.5).ceil() as usize).min(stride - 1);
+    let max_y = ((hi_y * span_f - 0.5).floor() as usize).min(stride - 1);
+
+    let mut changed = false;
+    for my in min_y..=max_y {
+        for mx in min_x..=max_x {
+            let px = (mx as f32 + 0.5) / span_f * scale_x;
+            let py = (my as f32 + 0.5) / span_f * scale_y;
+            let distance = distance_to_segment(px, py, ax, ay, bx, by);
+            if distance >= radius {
+                continue;
+            }
+            // Full strength in the inner band and a smooth Hermite falloff outside.
+            let t = (distance / radius).clamp(0.0, 1.0);
+            let weight = if t <= 0.65 {
+                1.0
+            } else {
+                let s = 1.0 - (t - 0.65) / 0.35;
+                s * s * (3.0 - 2.0 * s)
+            };
+            let index = my * stride + mx;
+            let next = if stroke.erase {
+                let limit = ((1.0 - weight) * 65535.0).round() as u16;
+                active_mask[index].min(limit)
+            } else {
+                let restored = (f32::from(base_mask[index]) * weight).round() as u16;
+                active_mask[index].max(restored)
+            };
+            if next != active_mask[index] {
+                active_mask[index] = next;
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// Euclidean distance from a point to the closed segment between two endpoints.
+fn distance_to_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let vx = bx - ax;
+    let vy = by - ay;
+    let wx = px - ax;
+    let wy = py - ay;
+    let length_sq = vx * vx + vy * vy;
+    let projection = if length_sq > 0.0 {
+        ((wx * vx + wy * vy) / length_sq).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let nearest_x = ax + projection * vx;
+    let nearest_y = ay + projection * vy;
+    ((px - nearest_x) * (px - nearest_x) + (py - nearest_y) * (py - nearest_y)).sqrt()
+}
+
+/// Bilinearly samples a cached 16-bit `size * size` model mask into a row-major
+/// `width * height` grid using the same sampling as
+/// [`sample_mask_for_dimensions`], reading the 16-bit values directly instead of
+/// first copying the whole mask into floats. Returns an empty vector when the
+/// dimensions are zero or `mask_u16` is too short.
+pub fn sample_mask_u16_for_dimensions(
+    mask_u16: &[u16],
+    size: u32,
+    width: u32,
+    height: u32,
+) -> Vec<f32> {
+    let plane = (size as usize).saturating_mul(size as usize);
+    if size == 0 || width == 0 || height == 0 || mask_u16.len() < plane {
+        return Vec::new();
+    }
+    let (horizontal, vertical) = (bilinear(width, size), bilinear(height, size));
+    let size = size as usize;
+    let mut sampled = vec![0.0; (width as usize).saturating_mul(height as usize)];
+    for (y, &(y0, y1, fy)) in vertical.iter().enumerate() {
+        let row = &mut sampled[y * width as usize..(y + 1) * width as usize];
+        for (value, &(x0, x1, fx)) in row.iter_mut().zip(&horizontal) {
+            let top = f32::from(mask_u16[y0 * size + x0]) / 65535.0 * (1.0 - fx)
+                + f32::from(mask_u16[y0 * size + x1]) / 65535.0 * fx;
+            let bottom = f32::from(mask_u16[y1 * size + x0]) / 65535.0 * (1.0 - fx)
+                + f32::from(mask_u16[y1 * size + x1]) / 65535.0 * fx;
+            *value = (top * (1.0 - fy) + bottom * fy).clamp(0.0, 1.0);
+        }
+    }
+    sampled
+}
+
 fn bilinear(target: u32, source: u32) -> Vec<(usize, usize, f32)> {
     let scale = source as f32 / target as f32;
     (0..target)
@@ -489,5 +829,243 @@ mod tests {
         let (_, icc) = load_image_with_icc(&path)?;
         assert_eq!(icc, Some(vec![1, 2, 3, 4]));
         Ok(())
+    }
+
+    /// Paints one square island core with two soft edge rings into the mask.
+    fn paint_island(mask: &mut [u16], size: u32, x0: i32, y0: i32, x1: i32, y1: i32) {
+        let span = size as i32;
+        for y in (y0 - 2)..=(y1 + 2) {
+            for x in (x0 - 2)..=(x1 + 2) {
+                if x < 0 || y < 0 || x >= span || y >= span {
+                    continue;
+                }
+                let ring = (x0 - x).max(x - x1).max(y0 - y).max(y - y1).max(0);
+                let value = match ring {
+                    0 => 65535u16,
+                    1 => 5000,
+                    _ => 1600,
+                };
+                mask[y as usize * size as usize + x as usize] = value;
+            }
+        }
+    }
+
+    #[test]
+    fn pick_keep_only_and_add_back_islands() {
+        let size = 48;
+        let mut base = vec![0u16; (size * size) as usize];
+        paint_island(&mut base, size, 4, 4, 11, 11);
+        paint_island(&mut base, size, 34, 34, 41, 41);
+        let norm = |pixel: i32| pixel as f32 / (size - 1) as f32;
+
+        let mut active = base.clone();
+        assert!(pick_object_in_mask(
+            &base,
+            &mut active,
+            size,
+            norm(8),
+            norm(8),
+            ObjectPickMode::KeepOnly,
+        ));
+        for y in 0..size as i32 {
+            for x in 0..size as i32 {
+                let index = y as usize * size as usize + x as usize;
+                let in_island_a = (2..=13).contains(&x) && (2..=13).contains(&y);
+                let expected = if in_island_a { base[index] } else { 0 };
+                assert_eq!(active[index], expected, "pixel ({x}, {y})");
+            }
+        }
+
+        assert!(pick_object_in_mask(
+            &base,
+            &mut active,
+            size,
+            norm(37),
+            norm(37),
+            ObjectPickMode::AddFromBase,
+        ));
+        assert_eq!(active, base);
+    }
+
+    #[test]
+    fn pick_remove_drops_clicked_island_only() {
+        let size = 48;
+        let mut base = vec![0u16; (size * size) as usize];
+        paint_island(&mut base, size, 4, 4, 11, 11);
+        paint_island(&mut base, size, 34, 34, 41, 41);
+        let norm = |pixel: i32| pixel as f32 / (size - 1) as f32;
+        let mut active = base.clone();
+
+        assert!(pick_object_in_mask(
+            &base,
+            &mut active,
+            size,
+            norm(37),
+            norm(37),
+            ObjectPickMode::Remove,
+        ));
+        for y in 0..size as i32 {
+            for x in 0..size as i32 {
+                let index = y as usize * size as usize + x as usize;
+                let in_island_b = (32..=43).contains(&x) && (32..=43).contains(&y);
+                let expected = if in_island_b { 0 } else { base[index] };
+                assert_eq!(active[index], expected, "pixel ({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn pick_on_empty_background_is_noop() {
+        let size = 48;
+        let base = vec![0u16; (size * size) as usize];
+        let norm = |pixel: i32| pixel as f32 / (size - 1) as f32;
+
+        let mut active = base.clone();
+        assert!(!pick_object_in_mask(
+            &base,
+            &mut active,
+            size,
+            norm(10),
+            norm(24),
+            ObjectPickMode::KeepOnly,
+        ));
+        assert_eq!(active, base);
+
+        let mut with_island = base.clone();
+        paint_island(&mut with_island, size, 4, 4, 11, 11);
+        let mut active = with_island.clone();
+        assert!(!pick_object_in_mask(
+            &with_island,
+            &mut active,
+            size,
+            norm(30),
+            norm(30),
+            ObjectPickMode::Remove,
+        ));
+        assert_eq!(active, with_island);
+
+        assert!(!pick_object_in_mask(
+            &base,
+            &mut active,
+            0,
+            0.5,
+            0.5,
+            ObjectPickMode::KeepOnly,
+        ));
+        assert!(!pick_object_in_mask(
+            &base[..base.len() - 1],
+            &mut active,
+            size,
+            0.5,
+            0.5,
+            ObjectPickMode::KeepOnly,
+        ));
+        assert!(!pick_object_in_mask(
+            &base,
+            &mut active,
+            size,
+            f32::NAN,
+            0.5,
+            ObjectPickMode::KeepOnly,
+        ));
+        assert_eq!(active, with_island);
+    }
+
+    #[test]
+    fn brush_erase_and_restore_respect_base_mask() {
+        let size = 32;
+        let stride = size as usize;
+        let mut base = vec![0u16; stride * stride];
+        for y in 10..=20usize {
+            for x in 0..stride {
+                base[y * stride + x] = 65535;
+            }
+        }
+        let mut active = base.clone();
+
+        let erase_stroke = BrushStroke {
+            from: (0.5, 0.0),
+            to: (0.5, 1.0),
+            radius_norm: 0.1,
+            image_width: 32,
+            image_height: 32,
+            erase: true,
+        };
+        assert!(apply_brush_stroke(&base, &mut active, size, &erase_stroke));
+        for y in 10..=20usize {
+            for x in 0..stride {
+                let index = y * stride + x;
+                match x {
+                    14..=17 => assert_eq!(active[index], 0, "cleared gap at ({x}, {y})"),
+                    13 | 18 => assert!(
+                        (1..base[index]).contains(&active[index]),
+                        "soft edge at ({x}, {y})"
+                    ),
+                    _ => assert_eq!(active[index], base[index], "untouched at ({x}, {y})"),
+                }
+            }
+        }
+        for (after, before) in active.iter().zip(base.iter()) {
+            assert!(after <= before, "erase must never raise a pixel");
+        }
+        for y in 10..=20usize {
+            assert_eq!(active[13 + y * stride], active[18 + y * stride]);
+        }
+
+        let restore_dab = BrushStroke {
+            from: (0.5, 0.5),
+            to: (0.5, 0.5),
+            radius_norm: 0.05,
+            image_width: 32,
+            image_height: 32,
+            erase: false,
+        };
+        assert!(apply_brush_stroke(&base, &mut active, size, &restore_dab));
+        for y in 15..=16usize {
+            for x in 15..=16usize {
+                assert_eq!(active[y * stride + x], 65535, "restored at ({x}, {y})");
+            }
+        }
+        let soft = active[14 + 15 * stride];
+        assert!((1..65535).contains(&soft), "partial restore ring");
+
+        let background_dab = BrushStroke {
+            from: (0.5, 0.1),
+            to: (0.5, 0.1),
+            radius_norm: 0.05,
+            image_width: 32,
+            image_height: 32,
+            erase: false,
+        };
+        let snapshot = active.clone();
+        assert!(!apply_brush_stroke(
+            &base,
+            &mut active,
+            size,
+            &background_dab
+        ));
+        assert_eq!(active, snapshot);
+    }
+
+    #[test]
+    fn sample_mask_u16_matches_f32_sampler() {
+        let size = 16;
+        let mut mask: Vec<u16> = (0..size * size)
+            .map(|i| ((i * 4099) % 65536) as u16)
+            .collect();
+        mask[0] = 0;
+        mask[1] = 65535;
+        let alpha: Vec<f32> = mask.iter().map(|&v| f32::from(v) / 65535.0).collect();
+        for (width, height) in [(16, 16), (23, 11), (7, 29), (40, 40)] {
+            assert_eq!(
+                sample_mask_u16_for_dimensions(&mask, size, width, height),
+                sample_mask_for_dimensions(&alpha, size, width, height),
+                "{width}x{height}"
+            );
+        }
+        assert!(sample_mask_u16_for_dimensions(&mask, 0, 8, 8).is_empty());
+        assert!(sample_mask_u16_for_dimensions(&mask, size, 0, 8).is_empty());
+        assert!(sample_mask_u16_for_dimensions(&mask, size, 8, 0).is_empty());
+        assert!(sample_mask_u16_for_dimensions(&mask[..mask.len() - 1], size, 8, 8).is_empty());
     }
 }

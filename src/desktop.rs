@@ -2,18 +2,25 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
     },
     thread,
 };
 
 use alphacut_maxxing::{
-    Backend, Config, CutOptions, Cutout, Engine, Job, MAX_STRENGTH, MIN_STRENGTH,
-    SUPPORTED_EXTENSIONS, adjust_mask, load_image, menu, quantize_mask_u16, recompose_and_save_png,
-    sample_mask_for_dimensions,
+    Backend, BrushStroke, Config, CutOptions, Cutout, DEFAULT_MODEL_BYTES, DownloadOptions,
+    DownloadPhase, DownloadProgress, Engine, Job, MAX_STRENGTH, MIN_STRENGTH, ObjectPickMode,
+    SUPPORTED_EXTENSIONS, adjust_mask, apply_brush_stroke, download_default_model_with_options,
+    has_custom_model_override, load_image, menu, pick_object_in_mask, quantize_mask_u16,
+    recompose_and_save_png, sample_mask_for_dimensions, sample_mask_u16_for_dimensions,
     settings::{self, AppSettings, CompareMode, PreviewBackground},
+    sha256_file_hex,
 };
 use eframe::egui::{self, Align, Color32, RichText, Sense, TextureHandle, Vec2};
+
+const MAX_MASK_UNDO_STEPS: usize = 12;
+const DEFAULT_BRUSH_PERCENT: u8 = 4;
 
 const BACKGROUND: Color32 = Color32::from_rgb(22, 22, 27);
 const SURFACE: Color32 = Color32::from_rgb(33, 33, 41);
@@ -41,29 +48,77 @@ struct Batch {
 /// One unit of work for the inference thread: a full cutout batch, or a cheap
 /// re-save of an already-computed mask at a new strength, which never re-runs
 /// inference.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum MaskTool {
+    #[default]
+    Inspect,
+    KeepObject,
+    RemoveObject,
+    EraseBrush,
+    RestoreBrush,
+}
+
+struct ActiveStroke {
+    row: usize,
+    card_id: egui::Id,
+    last_norm: (f32, f32),
+    pre_edit: Option<Vec<u16>>,
+    changed: bool,
+}
+
+enum MaskAction {
+    Pick {
+        norm_x: f32,
+        norm_y: f32,
+        shift: bool,
+    },
+    BrushStart {
+        card_id: egui::Id,
+        norm_x: f32,
+        norm_y: f32,
+    },
+    BrushMove {
+        norm_x: f32,
+        norm_y: f32,
+    },
+    BrushDab {
+        norm_x: f32,
+        norm_y: f32,
+    },
+}
+
 enum WorkerRequest {
+    DownloadModel,
     Batch(Batch),
     Resave {
         index: usize,
         input: PathBuf,
+        expected_source_sha256: Option<String>,
         model_mask: Arc<[u16]>,
         mask_size: u32,
         strength: i8,
+        mask_revision: u64,
     },
 }
 
 enum Event {
+    DownloadProgress(DownloadProgress),
+    DownloadFinished(PathBuf),
+    DownloadFailed(String),
     Started(usize),
     Finished(usize, Box<Completed>),
     Failed(usize, String),
-    /// A re-save finished: the written output path and the strength used for it.
-    Resaved(usize, PathBuf, i8),
+    /// A re-save finished with the written output path, strength, and mask revision.
+    Resaved(usize, PathBuf, i8, u64),
     ResaveFailed(String),
     Done,
 }
 
 struct Completed {
     cutout: Cutout,
+    /// SHA-256 hex digest of the source file at inference time so manual re-saves
+    /// never pair an earlier mask with a replaced source image.
+    source_sha256: Option<String>,
     /// Thumbnails kept as CPU images; GPU textures are uploaded lazily for the
     /// selected row only, see [`Studio::active_textures`].
     original: Option<egui::ColorImage>,
@@ -71,14 +126,89 @@ struct Completed {
     /// Raw unpremultiplied <=960px thumbnail of the input, kept so the live
     /// strength preview recomposites exactly like the full-size save.
     original_rgba: Option<image::RgbaImage>,
-    /// Model mask resampled to the thumbnail's dimensions.
+    /// Active mask resampled to the thumbnail's dimensions.
     thumb_mask: Option<Vec<f32>>,
-    /// Full-resolution quantized model mask; re-saving reuses it instead of
-    /// running the model again.
+    /// Original immutable full-resolution quantized model mask.
     model_mask: Arc<[u16]>,
+    /// Active edited mask when refined interactively, matching `model_mask` dimensions.
+    edited_mask: Option<Vec<u16>>,
+    /// Previous `edited_mask` snapshots for undo (`None` returns to `model_mask`).
+    undo_stack: Vec<Option<Vec<u16>>>,
     mask_size: u32,
+    mask_revision: u64,
     preview_strength: i8,
+    preview_mask_revision: u64,
     saved_strength: i8,
+    saved_mask_revision: u64,
+}
+
+impl Completed {
+    fn active_mask(&self) -> &[u16] {
+        self.edited_mask.as_deref().unwrap_or(&self.model_mask)
+    }
+
+    fn has_mask_edits(&self) -> bool {
+        self.edited_mask.is_some()
+    }
+
+    fn is_save_dirty(&self, strength: i8) -> bool {
+        self.saved_strength != strength || self.saved_mask_revision != self.mask_revision
+    }
+
+    fn push_undo(&mut self, snapshot: Option<Vec<u16>>) {
+        if self.undo_stack.len() >= MAX_MASK_UNDO_STEPS {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push(snapshot);
+    }
+
+    fn refresh_thumb_mask(&mut self) {
+        if let Some(rgba) = &self.original_rgba {
+            self.thumb_mask = Some(sample_mask_u16_for_dimensions(
+                self.active_mask(),
+                self.mask_size,
+                rgba.width(),
+                rgba.height(),
+            ));
+        }
+        self.mask_revision = self.mask_revision.saturating_add(1);
+    }
+
+    fn undo_mask(&mut self) -> bool {
+        let Some(previous) = self.undo_stack.pop() else {
+            return false;
+        };
+        self.edited_mask = previous;
+        self.refresh_thumb_mask();
+        true
+    }
+
+    fn reset_mask(&mut self) -> bool {
+        if self.edited_mask.is_none() {
+            return false;
+        }
+        let snapshot = self.edited_mask.take();
+        self.push_undo(snapshot);
+        self.refresh_thumb_mask();
+        true
+    }
+
+    fn apply_brush_step(&mut self, stroke: &BrushStroke) -> bool {
+        let changed = if let Some(working) = self.edited_mask.as_mut() {
+            apply_brush_stroke(&self.model_mask, working, self.mask_size, stroke)
+        } else {
+            let mut working = self.model_mask.to_vec();
+            let hit = apply_brush_stroke(&self.model_mask, &mut working, self.mask_size, stroke);
+            if hit {
+                self.edited_mask = Some(working);
+            }
+            hit
+        };
+        if changed {
+            self.refresh_thumb_mask();
+        }
+        changed
+    }
 }
 
 enum Status {
@@ -98,6 +228,11 @@ struct Studio {
     prefs: AppSettings,
     menu_installed: bool,
     split: f32,
+    mask_tool: MaskTool,
+    brush_percent: u8,
+    active_stroke: Option<ActiveStroke>,
+    model_download: Option<DownloadProgress>,
+    download_cancel: Arc<AtomicBool>,
     rows: Vec<ImageRow>,
     selected: usize,
     /// GPU textures for the row shown in the preview pane, uploaded lazily so idle
@@ -133,8 +268,12 @@ pub fn run() -> eframe::Result {
             apply_style(ctx);
             let (worker, requests) = mpsc::channel();
             let (updates, events) = mpsc::channel();
+            let download_cancel = Arc::new(AtomicBool::new(false));
+            let worker_cancel = Arc::clone(&download_cancel);
             let worker_context = ctx.clone();
-            thread::spawn(move || process_batches(requests, updates, worker_context));
+            thread::spawn(move || {
+                process_batches(requests, updates, worker_context, worker_cancel)
+            });
             let prefs = settings::load();
             let mut app = Studio {
                 config: Config {
@@ -145,6 +284,11 @@ pub fn run() -> eframe::Result {
                 prefs,
                 menu_installed: menu::is_installed(),
                 split: 0.5,
+                mask_tool: MaskTool::Inspect,
+                brush_percent: DEFAULT_BRUSH_PERCENT,
+                active_stroke: None,
+                model_download: None,
+                download_cancel,
                 rows: Vec::new(),
                 selected: 0,
                 active_textures: None,
@@ -177,8 +321,11 @@ impl Studio {
             })
             .collect();
         self.selected = 0;
+        self.mask_tool = MaskTool::Inspect;
+        self.active_stroke = None;
         self.active_textures = None;
         self.notice = None;
+        self.download_cancel.store(false, Ordering::Relaxed);
         let items = (0..files.len()).zip(files).collect();
         let batch = Batch {
             config: self.config.clone(),
@@ -204,6 +351,7 @@ impl Studio {
         }
         let file = self.rows[index].file.clone();
         self.rows[index].status = Status::Queued;
+        self.download_cancel.store(false, Ordering::Relaxed);
         if self
             .active_textures
             .as_ref()
@@ -226,12 +374,29 @@ impl Studio {
         }
     }
 
-    /// Applies worker events. If the worker channel is gone — the thread panicked or
-    /// stopped — every still-pending row is failed instead of hanging forever.
+    /// Applies worker events. If the worker channel disconnects after a panic or shutdown,
+    /// every still-pending row is failed instead of hanging forever.
     fn drain_events(&mut self) {
         loop {
             match self.events.try_recv() {
                 Ok(event) => match event {
+                    Event::DownloadProgress(progress) => {
+                        self.model_download = Some(progress);
+                    }
+                    Event::DownloadFinished(path) => {
+                        self.model_download = None;
+                        self.notice = Some((
+                            format!(
+                                "Downloaded verified BEN3 model to {}",
+                                alphacut_maxxing::strip_windows_verbatim(path).display()
+                            ),
+                            ACCENT,
+                        ));
+                    }
+                    Event::DownloadFailed(error) => {
+                        self.model_download = None;
+                        self.notice = Some((error, ERROR));
+                    }
                     Event::Started(index) => {
                         if let Some(row) = self.rows.get_mut(index) {
                             row.status = Status::Running;
@@ -247,12 +412,13 @@ impl Studio {
                             row.status = Status::Failed(error);
                         }
                     }
-                    Event::Resaved(index, output, strength) => {
+                    Event::Resaved(index, output, strength, revision) => {
                         if let Some(row) = self.rows.get_mut(index)
                             && let Status::Saved(saved) = &mut row.status
                         {
                             saved.cutout.output = output;
                             saved.saved_strength = strength;
+                            saved.saved_mask_revision = revision;
                         }
                         self.notice = Some(("Saved adjusted PNG.".to_owned(), ACCENT));
                     }
@@ -260,7 +426,10 @@ impl Studio {
                         // The previously saved PNG and the row state stay untouched.
                         self.notice = Some((error, ERROR));
                     }
-                    Event::Done => self.busy = false,
+                    Event::Done => {
+                        self.busy = false;
+                        self.model_download = None;
+                    }
                 },
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -270,11 +439,60 @@ impl Studio {
                                 Status::Failed("Inference worker stopped unexpectedly.".to_owned());
                         }
                     }
+                    self.model_download = None;
                     self.busy = false;
                     break;
                 }
             }
         }
+    }
+
+    fn start_model_download(&mut self) {
+        if self.busy {
+            return;
+        }
+        self.notice = None;
+        self.download_cancel.store(false, Ordering::Relaxed);
+        self.model_download = Some(DownloadProgress {
+            phase: DownloadPhase::Downloading,
+            downloaded_bytes: 0,
+            total_bytes: DEFAULT_MODEL_BYTES,
+        });
+        self.busy = self.worker.send(WorkerRequest::DownloadModel).is_ok();
+        if !self.busy {
+            self.model_download = None;
+            self.notice = Some((
+                "The inference worker stopped. Restart AlphaCut-maxxing".to_owned(),
+                ERROR,
+            ));
+        }
+    }
+
+    fn draw_download_status(&self, ui: &mut egui::Ui, width: f32) {
+        let Some(progress) = self.model_download else {
+            return;
+        };
+        let label = match progress.phase {
+            DownloadPhase::Downloading => {
+                let got_mb = progress.downloaded_bytes as f64 / (1024.0 * 1024.0);
+                let total_mb = progress.total_bytes as f64 / (1024.0 * 1024.0);
+                let pct = (progress.fraction() * 100.0).floor() as u32;
+                format!("Downloading BEN3 model... {got_mb:.1} / {total_mb:.1} MiB ({pct}%)")
+            }
+            DownloadPhase::Verifying => "Verifying SHA-256 checksum...".to_owned(),
+        };
+        ui.horizontal(|ui| {
+            ui.add_sized(
+                [width, 20.0],
+                egui::ProgressBar::new(progress.fraction())
+                    .text(label)
+                    .animate(true),
+            );
+            if matches!(progress.phase, DownloadPhase::Downloading) && ui.button("Cancel").clicked()
+            {
+                self.download_cancel.store(true, Ordering::Relaxed);
+            }
+        });
     }
 
     fn choose_files(&mut self) {
@@ -352,17 +570,50 @@ impl Studio {
                     self.prefs.model = None;
                     self.save_prefs();
                 }
+                if !self.config.model_path().is_ok_and(|path| path.is_file())
+                    && !has_custom_model_override(self.config.model.as_deref())
+                    && self.model_download.is_none()
+                    && ui
+                        .add_enabled(
+                            !self.busy,
+                            egui::Button::new("Download default model (412 MiB)"),
+                        )
+                        .clicked()
+                {
+                    self.start_model_download();
+                }
                 let name = self
                     .config
                     .model_path()
                     .ok()
+                    .filter(|path| path.is_file())
                     .and_then(|path| {
                         path.file_name()
                             .map(|name| name.to_string_lossy().into_owned())
                     })
-                    .unwrap_or_else(|| "No model selected".to_owned());
+                    .unwrap_or_else(|| {
+                        if has_custom_model_override(self.config.model.as_deref()) {
+                            "Custom model not found".to_owned()
+                        } else {
+                            "Model not downloaded yet".to_owned()
+                        }
+                    });
                 ui.label(RichText::new(name).color(MUTED));
             });
+            if self.model_download.is_some() {
+                ui.add_space(6.0);
+                self.draw_download_status(ui, 360.0);
+            } else if !self.config.model_path().is_ok_and(|path| path.is_file())
+                && !has_custom_model_override(self.config.model.as_deref())
+            {
+                ui.label(
+                    RichText::new(
+                        "Includes Meta DINOv3 weights (DINOv3.md is saved beside the model).",
+                    )
+                    .color(MUTED)
+                    .size(11.5),
+                );
+            }
             ui.add_space(8.0);
             ui.separator();
             ui.horizontal_wrapped(|ui| {
@@ -471,6 +722,38 @@ impl Studio {
                             .color(MUTED)
                             .size(12.0),
                     );
+                    if self.model_download.is_some() {
+                        ui.add_space(14.0);
+                        self.draw_download_status(ui, 360.0);
+                    } else if !self.config.model_path().is_ok_and(|path| path.is_file())
+                        && !has_custom_model_override(self.config.model.as_deref())
+                    {
+                        ui.add_space(14.0);
+                        if ui
+                            .add_enabled(
+                                !self.busy,
+                                egui::Button::new("Download BEN3 model (412 MiB)"),
+                            )
+                            .clicked()
+                        {
+                            self.start_model_download();
+                        }
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(
+                                "Or choose or drop images to download automatically on first run.",
+                            )
+                            .color(MUTED)
+                            .size(12.0),
+                        );
+                        ui.label(
+                            RichText::new(
+                                "Includes Meta DINOv3 weights (DINOv3.md is saved beside the model).",
+                            )
+                            .color(MUTED)
+                            .size(11.5),
+                        );
+                    }
                 });
             });
     }
@@ -503,6 +786,7 @@ impl Studio {
         });
         ui.add_space(8.0);
         if self.rows.len() > 1 {
+            let prev_selected = self.selected;
             egui::ScrollArea::horizontal()
                 .id_salt("batch")
                 .show(ui, |ui| {
@@ -519,15 +803,23 @@ impl Studio {
                         }
                     });
                 });
+            if self.selected != prev_selected {
+                self.finish_active_stroke();
+            }
             ui.add_space(8.0);
         }
         let selected = self.selected;
-        // Live strength preview: when the slider moved since this row's preview was
-        // drawn, recomposite the stored <=960px pixels with the stored model mask (no
-        // model re-inference) and drop the GPU textures so they re-upload below
-        // on this same frame.
+        let stroke_finished_this_frame =
+            self.active_stroke.is_some() && !ctx.input(|input| input.pointer.primary_down());
+        if stroke_finished_this_frame {
+            self.finish_active_stroke();
+        }
+        // Live strength and mask preview: when the strength slider or interactive
+        // mask changed since this row's preview was drawn, recomposite the stored
+        // <=960px thumbnail pixels cleanly on CPU and drop GPU textures for re-upload.
         if let Status::Saved(saved) = &mut self.rows[selected].status
-            && saved.preview_strength != self.prefs.strength
+            && (saved.preview_strength != self.prefs.strength
+                || saved.preview_mask_revision != saved.mask_revision)
         {
             saved.transparent = compose_preview_thumbnail(
                 saved.original_rgba.as_ref(),
@@ -535,6 +827,7 @@ impl Studio {
                 self.prefs.strength,
             );
             saved.preview_strength = self.prefs.strength;
+            saved.preview_mask_revision = saved.mask_revision;
             self.active_textures = None;
         }
         // Upload GPU textures for the selected row only, and only once per selection,
@@ -575,6 +868,12 @@ impl Studio {
         ui.add_space(6.0);
         let mut save_settings = false;
         let mut resave_request: Option<WorkerRequest> = None;
+        let mut finish_stroke_requested = false;
+        let mut undo_requested = !self.busy
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::Z));
+        let mut reset_requested = false;
+        let mut mask_actions = Vec::new();
+        let active_stroke_card = self.active_stroke.as_ref().map(|stroke| stroke.card_id);
         match &row.status {
             Status::Saved(saved) => {
                 let cutout = &saved.cutout;
@@ -625,7 +924,7 @@ impl Studio {
                     if strength_slider(ui, &mut self.prefs.strength) {
                         save_settings = true;
                     }
-                    if self.prefs.strength != saved.saved_strength
+                    if saved.is_save_dirty(self.prefs.strength)
                         && ui
                             .add_enabled(!self.busy, egui::Button::new("Save adjusted PNG"))
                             .clicked()
@@ -633,19 +932,76 @@ impl Studio {
                         resave_request = Some(WorkerRequest::Resave {
                             index: selected,
                             input: cutout.input.clone(),
-                            model_mask: Arc::clone(&saved.model_mask),
+                            expected_source_sha256: saved.source_sha256.clone(),
+                            model_mask: Arc::from(saved.active_mask()),
                             mask_size: saved.mask_size,
                             strength: self.prefs.strength,
+                            mask_revision: saved.mask_revision,
                         });
                     }
                 });
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Mask").color(MUTED));
+                    for (tool, name) in [
+                        (MaskTool::Inspect, "View"),
+                        (MaskTool::KeepObject, "Keep object"),
+                        (MaskTool::RemoveObject, "Remove object"),
+                        (MaskTool::EraseBrush, "Erase"),
+                        (MaskTool::RestoreBrush, "Restore"),
+                    ] {
+                        if ui
+                            .selectable_value(&mut self.mask_tool, tool, name)
+                            .clicked()
+                        {
+                            finish_stroke_requested = true;
+                        }
+                    }
+                    if matches!(
+                        self.mask_tool,
+                        MaskTool::EraseBrush | MaskTool::RestoreBrush
+                    ) {
+                        ui.separator();
+                        ui.label(RichText::new("Brush").color(MUTED));
+                        ui.add(
+                            egui::Slider::new(&mut self.brush_percent, 1..=14)
+                                .suffix("%")
+                                .show_value(true),
+                        );
+                    }
+                    if !saved.undo_stack.is_empty()
+                        && ui
+                            .add_enabled(!self.busy, egui::Button::new("Undo"))
+                            .clicked()
+                    {
+                        undo_requested = true;
+                    }
+                    if saved.has_mask_edits()
+                        && ui
+                            .add_enabled(!self.busy, egui::Button::new("Reset mask"))
+                            .clicked()
+                    {
+                        reset_requested = true;
+                    }
+                });
+                if let Some(hint) = mask_tool_hint(self.mask_tool) {
+                    ui.label(RichText::new(hint).color(MUTED).size(12.0));
+                }
                 ui.add_space(6.0);
                 let original_bg = if self.prefs.preview_bg == PreviewBackground::Dark {
                     PreviewBackground::Dark
                 } else {
                     PreviewBackground::Checkerboard
                 };
-                let preview_height = (ui.available_height() - 190.0).clamp(140.0, 420.0);
+                let preview_height = (ui.available_height() - 224.0).clamp(140.0, 390.0);
+                let mut mask_ui = MaskInteraction {
+                    tool: self.mask_tool,
+                    brush_percent: self.brush_percent,
+                    card_id: egui::Id::new("mask-original"),
+                    active_card: active_stroke_card,
+                    allow_dab: !stroke_finished_this_frame,
+                    actions: &mut mask_actions,
+                };
                 match self.prefs.compare_mode {
                     CompareMode::SideBySide => {
                         ui.columns(2, |columns| {
@@ -655,17 +1011,21 @@ impl Studio {
                                 original,
                                 original_bg,
                                 preview_height,
+                                &mut mask_ui,
                             );
+                            mask_ui.card_id = egui::Id::new("mask-transparent");
                             preview(
                                 &mut columns[1],
                                 "Transparent PNG",
                                 transparent,
                                 self.prefs.preview_bg,
                                 preview_height,
+                                &mut mask_ui,
                             );
                         });
                     }
                     CompareMode::SplitSlider => {
+                        mask_ui.card_id = egui::Id::new("mask-split");
                         split_preview(
                             ui,
                             &mut self.split,
@@ -673,6 +1033,7 @@ impl Studio {
                             original,
                             transparent,
                             preview_height,
+                            &mut mask_ui,
                         );
                     }
                 }
@@ -698,10 +1059,18 @@ impl Studio {
                 }
             }
             Status::Queued => {
-                ui.label(RichText::new("Waiting to process").color(MUTED));
+                if self.model_download.is_some() {
+                    self.draw_download_status(ui, 360.0);
+                } else {
+                    ui.label(RichText::new("Waiting to process").color(MUTED));
+                }
             }
             Status::Running => {
-                ui.label(RichText::new("Removing background…").color(MUTED));
+                if self.model_download.is_some() {
+                    self.draw_download_status(ui, 360.0);
+                } else {
+                    ui.label(RichText::new("Removing background…").color(MUTED));
+                }
             }
             Status::Failed(error) => {
                 ui.colored_label(ERROR, error);
@@ -709,6 +1078,28 @@ impl Studio {
                     self.retry_row(self.selected);
                 }
             }
+        }
+        if finish_stroke_requested {
+            self.finish_active_stroke();
+        }
+        if undo_requested {
+            self.finish_active_stroke();
+            if let Some(row) = self.rows.get_mut(selected)
+                && let Status::Saved(saved) = &mut row.status
+                && saved.undo_mask()
+            {
+                ctx.request_repaint();
+            }
+        } else if reset_requested {
+            self.finish_active_stroke();
+            if let Some(row) = self.rows.get_mut(selected)
+                && let Status::Saved(saved) = &mut row.status
+                && saved.reset_mask()
+            {
+                ctx.request_repaint();
+            }
+        } else if !mask_actions.is_empty() && self.apply_mask_actions(selected, mask_actions) {
+            ctx.request_repaint();
         }
         if save_settings {
             self.save_prefs();
@@ -727,11 +1118,171 @@ impl Studio {
             }
         }
     }
+
+    fn finish_active_stroke(&mut self) {
+        let Some(stroke) = self.active_stroke.take() else {
+            return;
+        };
+        if stroke.changed
+            && let Some(row) = self.rows.get_mut(stroke.row)
+            && let Status::Saved(saved) = &mut row.status
+        {
+            saved.push_undo(stroke.pre_edit);
+        }
+    }
+
+    fn apply_mask_actions(&mut self, index: usize, actions: Vec<MaskAction>) -> bool {
+        let tool = self.mask_tool;
+        let radius_norm = f32::from(self.brush_percent) / 100.0;
+        let mut mutated = false;
+        for action in actions {
+            match action {
+                MaskAction::Pick {
+                    norm_x,
+                    norm_y,
+                    shift,
+                } => {
+                    self.finish_active_stroke();
+                    let mode = match tool {
+                        MaskTool::KeepObject if shift => ObjectPickMode::AddFromBase,
+                        MaskTool::KeepObject => ObjectPickMode::KeepOnly,
+                        MaskTool::RemoveObject => ObjectPickMode::Remove,
+                        _ => continue,
+                    };
+                    if let Some(row) = self.rows.get_mut(index)
+                        && let Status::Saved(saved) = &mut row.status
+                    {
+                        let snapshot = saved.edited_mask.clone();
+                        let mut working = snapshot
+                            .clone()
+                            .unwrap_or_else(|| saved.model_mask.to_vec());
+                        if pick_object_in_mask(
+                            &saved.model_mask,
+                            &mut working,
+                            saved.mask_size,
+                            norm_x,
+                            norm_y,
+                            mode,
+                        ) {
+                            saved.push_undo(snapshot);
+                            saved.edited_mask = Some(working);
+                            saved.refresh_thumb_mask();
+                            mutated = true;
+                        }
+                    }
+                }
+                MaskAction::BrushStart {
+                    card_id,
+                    norm_x,
+                    norm_y,
+                } => {
+                    self.finish_active_stroke();
+                    let erase = match tool {
+                        MaskTool::EraseBrush => true,
+                        MaskTool::RestoreBrush => false,
+                        _ => continue,
+                    };
+                    if let Some(row) = self.rows.get_mut(index)
+                        && let Status::Saved(saved) = &mut row.status
+                    {
+                        let snapshot = saved.edited_mask.clone();
+                        let stroke = BrushStroke {
+                            from: (norm_x, norm_y),
+                            to: (norm_x, norm_y),
+                            radius_norm,
+                            image_width: saved.cutout.width.max(1),
+                            image_height: saved.cutout.height.max(1),
+                            erase,
+                        };
+                        let changed = saved.apply_brush_step(&stroke);
+                        if changed {
+                            mutated = true;
+                        }
+                        self.active_stroke = Some(ActiveStroke {
+                            row: index,
+                            card_id,
+                            last_norm: (norm_x, norm_y),
+                            pre_edit: snapshot,
+                            changed,
+                        });
+                    }
+                }
+                MaskAction::BrushMove { norm_x, norm_y } => {
+                    let erase = match tool {
+                        MaskTool::EraseBrush => true,
+                        MaskTool::RestoreBrush => false,
+                        _ => continue,
+                    };
+                    let Some(active) = &mut self.active_stroke else {
+                        continue;
+                    };
+                    if active.row != index {
+                        continue;
+                    }
+                    let delta = (norm_x - active.last_norm.0).hypot(norm_y - active.last_norm.1);
+                    if delta < 1e-4 {
+                        continue;
+                    }
+                    let from = active.last_norm;
+                    active.last_norm = (norm_x, norm_y);
+                    if let Some(row) = self.rows.get_mut(index)
+                        && let Status::Saved(saved) = &mut row.status
+                    {
+                        let stroke = BrushStroke {
+                            from,
+                            to: (norm_x, norm_y),
+                            radius_norm,
+                            image_width: saved.cutout.width.max(1),
+                            image_height: saved.cutout.height.max(1),
+                            erase,
+                        };
+                        if saved.apply_brush_step(&stroke) {
+                            active.changed = true;
+                            mutated = true;
+                        }
+                    }
+                }
+                MaskAction::BrushDab { norm_x, norm_y } => {
+                    self.finish_active_stroke();
+                    let erase = match tool {
+                        MaskTool::EraseBrush => true,
+                        MaskTool::RestoreBrush => false,
+                        _ => continue,
+                    };
+                    if let Some(row) = self.rows.get_mut(index)
+                        && let Status::Saved(saved) = &mut row.status
+                    {
+                        let snapshot = saved.edited_mask.clone();
+                        let stroke = BrushStroke {
+                            from: (norm_x, norm_y),
+                            to: (norm_x, norm_y),
+                            radius_norm,
+                            image_width: saved.cutout.width.max(1),
+                            image_height: saved.cutout.height.max(1),
+                            erase,
+                        };
+                        if saved.apply_brush_step(&stroke) {
+                            saved.push_undo(snapshot);
+                            mutated = true;
+                        }
+                    }
+                }
+            }
+        }
+        mutated
+    }
 }
 
 impl eframe::App for Studio {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.download_cancel.store(true, Ordering::Relaxed);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events();
+        if self.busy {
+            ctx.request_repaint_after(std::time::Duration::from_millis(80));
+        }
         let (dropped, dragging) = ctx.input(|input| {
             let dropped: Vec<PathBuf> = input
                 .raw
@@ -796,7 +1347,12 @@ impl eframe::App for Studio {
 /// Inference thread. [`WorkerRequest::Batch`] items run through the model and keep
 /// the full-resolution quantized mask, so a later [`WorkerRequest::Resave`] can
 /// rewrite the PNG at a new strength without re-running inference.
-fn process_batches(requests: Receiver<WorkerRequest>, updates: Sender<Event>, ctx: egui::Context) {
+fn process_batches(
+    requests: Receiver<WorkerRequest>,
+    updates: Sender<Event>,
+    ctx: egui::Context,
+    download_cancel: Arc<AtomicBool>,
+) {
     let send = |event| {
         let connected = updates.send(event).is_ok();
         ctx.request_repaint();
@@ -805,6 +1361,32 @@ fn process_batches(requests: Receiver<WorkerRequest>, updates: Sender<Event>, ct
     let mut warm: Option<(Config, Engine)> = None;
     for request in requests {
         match request {
+            WorkerRequest::DownloadModel => {
+                match download_default_model_with_options(
+                    None,
+                    DownloadOptions {
+                        cancel: Some(&download_cancel),
+                        hide_console: true,
+                    },
+                    |progress| {
+                        let _ = send(Event::DownloadProgress(progress));
+                    },
+                ) {
+                    Ok(path) => {
+                        if !send(Event::DownloadFinished(path)) {
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        if !send(Event::DownloadFailed(format!("{error:#}"))) {
+                            return;
+                        }
+                    }
+                }
+                if !send(Event::Done) {
+                    return;
+                }
+            }
             WorkerRequest::Batch(batch) => {
                 let mut load_error = None;
                 for (index, input) in batch.items {
@@ -817,9 +1399,36 @@ fn process_batches(requests: Receiver<WorkerRequest>, updates: Sender<Event>, ct
                         && load_error.is_none()
                     {
                         warm = None;
-                        match Engine::open(batch.config.clone()) {
-                            Ok(engine) => warm = Some((batch.config.clone(), engine)),
-                            Err(error) => load_error = Some(format!("{error:#}")),
+                        if !batch.config.model_path().is_ok_and(|path| path.is_file())
+                            && !has_custom_model_override(batch.config.model.as_deref())
+                        {
+                            match download_default_model_with_options(
+                                None,
+                                DownloadOptions {
+                                    cancel: Some(&download_cancel),
+                                    hide_console: true,
+                                },
+                                |progress| {
+                                    let _ = send(Event::DownloadProgress(progress));
+                                },
+                            ) {
+                                Ok(path) => {
+                                    if !send(Event::DownloadFinished(path)) {
+                                        return;
+                                    }
+                                }
+                                Err(error) => {
+                                    let message = format!("{error:#}");
+                                    let _ = send(Event::DownloadFailed(message.clone()));
+                                    load_error = Some(message);
+                                }
+                            }
+                        }
+                        if load_error.is_none() {
+                            match Engine::open(batch.config.clone()) {
+                                Ok(engine) => warm = Some((batch.config.clone(), engine)),
+                                Err(error) => load_error = Some(format!("{error:#}")),
+                            }
                         }
                     }
                     let event = if let Some((_, engine)) = warm.as_mut() {
@@ -835,6 +1444,7 @@ fn process_batches(requests: Receiver<WorkerRequest>, updates: Sender<Event>, ct
                             },
                         ) {
                             Ok((cutout, alpha, mask_size)) => {
+                                let source_sha256 = sha256_file_hex(&cutout.input).ok();
                                 let original_rgba = thumbnail_rgba(&cutout.input);
                                 let original = original_rgba.as_ref().map(color_image_from_rgba);
                                 let thumb_mask = original_rgba.as_ref().map(|rgba| {
@@ -855,14 +1465,20 @@ fn process_batches(requests: Receiver<WorkerRequest>, updates: Sender<Event>, ct
                                     index,
                                     Box::new(Completed {
                                         cutout,
+                                        source_sha256,
                                         original,
                                         transparent,
                                         original_rgba,
                                         thumb_mask,
                                         model_mask,
+                                        edited_mask: None,
+                                        undo_stack: Vec::new(),
                                         mask_size,
+                                        mask_revision: 0,
                                         preview_strength: batch.strength,
+                                        preview_mask_revision: 0,
                                         saved_strength: batch.strength,
+                                        saved_mask_revision: 0,
                                     }),
                                 )
                             }
@@ -882,15 +1498,25 @@ fn process_batches(requests: Receiver<WorkerRequest>, updates: Sender<Event>, ct
             WorkerRequest::Resave {
                 index,
                 input,
+                expected_source_sha256,
                 model_mask,
                 mask_size,
                 strength,
+                mask_revision,
             } => {
-                let event =
+                let event = if let Some(expected) = expected_source_sha256
+                    && sha256_file_hex(&input).ok().as_deref() != Some(expected.as_str())
+                {
+                    Event::ResaveFailed(
+                        "Source image changed on disk since inference. Re-run cutout on the updated file."
+                            .to_owned(),
+                    )
+                } else {
                     match recompose_and_save_png(&input, None, &model_mask, mask_size, strength) {
-                        Ok(output) => Event::Resaved(index, output, strength),
+                        Ok(output) => Event::Resaved(index, output, strength, mask_revision),
                         Err(error) => Event::ResaveFailed(format!("{error:#}")),
-                    };
+                    }
+                };
                 if !send(event) {
                     return;
                 }
@@ -1207,24 +1833,155 @@ fn strength_slider(ui: &mut egui::Ui, strength: &mut i8) -> bool {
     changed
 }
 
+struct MaskInteraction<'a> {
+    tool: MaskTool,
+    brush_percent: u8,
+    card_id: egui::Id,
+    active_card: Option<egui::Id>,
+    allow_dab: bool,
+    actions: &'a mut Vec<MaskAction>,
+}
+
+fn mask_tool_hint(tool: MaskTool) -> Option<&'static str> {
+    match tool {
+        MaskTool::Inspect => None,
+        MaskTool::KeepObject => {
+            Some("Click a subject to keep. Shift + click adds another kept subject.")
+        }
+        MaskTool::RemoveObject => Some("Click an unwanted foreground object to drop it."),
+        MaskTool::EraseBrush => Some("Click or drag on either preview to erase from the mask."),
+        MaskTool::RestoreBrush => {
+            Some("Click or drag on either preview to restore inside the original model mask.")
+        }
+    }
+}
+
+fn pointer_to_norm_strict(pos: egui::Pos2, image_rect: egui::Rect) -> Option<(f32, f32)> {
+    if image_rect.width() <= 0.0 || image_rect.height() <= 0.0 || !image_rect.contains(pos) {
+        return None;
+    }
+    Some((
+        ((pos.x - image_rect.left()) / image_rect.width()).clamp(0.0, 1.0),
+        ((pos.y - image_rect.top()) / image_rect.height()).clamp(0.0, 1.0),
+    ))
+}
+
+fn pointer_to_norm_clamped(pos: egui::Pos2, image_rect: egui::Rect) -> (f32, f32) {
+    (
+        ((pos.x - image_rect.left()) / image_rect.width().max(1.0)).clamp(0.0, 1.0),
+        ((pos.y - image_rect.top()) / image_rect.height().max(1.0)).clamp(0.0, 1.0),
+    )
+}
+
+fn handle_mask_overlay(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    image_rect: egui::Rect,
+    mask_ui: &mut MaskInteraction<'_>,
+) {
+    let card_id = mask_ui.card_id;
+    match mask_ui.tool {
+        MaskTool::Inspect => {}
+        MaskTool::KeepObject | MaskTool::RemoveObject => {
+            if response.hovered()
+                && response
+                    .hover_pos()
+                    .is_some_and(|pointer| image_rect.contains(pointer))
+            {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
+            if response.clicked()
+                && let Some(pointer) = response.interact_pointer_pos()
+                && let Some((norm_x, norm_y)) = pointer_to_norm_strict(pointer, image_rect)
+            {
+                let shift = ui.input(|input| input.modifiers.shift);
+                mask_ui.actions.push(MaskAction::Pick {
+                    norm_x,
+                    norm_y,
+                    shift,
+                });
+            }
+        }
+        MaskTool::EraseBrush | MaskTool::RestoreBrush => {
+            if let Some(pointer) = response.hover_pos()
+                && image_rect.contains(pointer)
+            {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                let radius_px = (f32::from(mask_ui.brush_percent) / 100.0)
+                    * image_rect.width().min(image_rect.height());
+                let ring_color = if mask_ui.tool == MaskTool::EraseBrush {
+                    Color32::from_rgb(242, 108, 122)
+                } else {
+                    ACCENT
+                };
+                let overlay = ui.painter_at(image_rect);
+                overlay.circle_stroke(
+                    pointer,
+                    radius_px,
+                    egui::Stroke::new(2.5_f32, Color32::from_black_alpha(150)),
+                );
+                overlay.circle_stroke(pointer, radius_px, egui::Stroke::new(1.5_f32, ring_color));
+            }
+            let pos = response
+                .interact_pointer_pos()
+                .or_else(|| ui.input(|input| input.pointer.latest_pos()));
+            if response.is_pointer_button_down_on()
+                && ui.input(|input| input.pointer.primary_down())
+            {
+                if mask_ui.active_card.is_none() {
+                    if let Some(pointer) = pos
+                        && let Some((norm_x, norm_y)) = pointer_to_norm_strict(pointer, image_rect)
+                    {
+                        mask_ui.actions.push(MaskAction::BrushStart {
+                            card_id,
+                            norm_x,
+                            norm_y,
+                        });
+                    }
+                } else if mask_ui.active_card == Some(card_id)
+                    && let Some(pointer) = pos
+                {
+                    let (norm_x, norm_y) = pointer_to_norm_clamped(pointer, image_rect);
+                    mask_ui
+                        .actions
+                        .push(MaskAction::BrushMove { norm_x, norm_y });
+                }
+            } else if mask_ui.allow_dab
+                && response.clicked()
+                && mask_ui.active_card.is_none()
+                && let Some(pointer) = response.interact_pointer_pos()
+                && let Some((norm_x, norm_y)) = pointer_to_norm_strict(pointer, image_rect)
+            {
+                mask_ui
+                    .actions
+                    .push(MaskAction::BrushDab { norm_x, norm_y });
+            }
+        }
+    }
+}
+
 fn preview(
     ui: &mut egui::Ui,
     label: &str,
     texture: Option<&TextureHandle>,
     bg: PreviewBackground,
     height: f32,
+    mask_ui: &mut MaskInteraction<'_>,
 ) {
     card().inner_margin(12.0).show(ui, |ui| {
         ui.strong(label);
-        let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width().max(1.0), height),
-            Sense::hover(),
-        );
+        let sense = if mask_ui.tool == MaskTool::Inspect {
+            Sense::hover()
+        } else {
+            Sense::click_and_drag()
+        };
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width().max(1.0), height), sense);
         let painter = ui.painter_at(rect);
         draw_backdrop(&painter, rect, bg);
         if let Some(texture) = texture {
             let size = texture.size_vec2();
-            let scale = (rect.width() / size.x).min(rect.height() / size.y);
+            let scale = (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
             let image = egui::Rect::from_center_size(rect.center(), size * scale);
             painter.image(
                 texture.id(),
@@ -1232,11 +1989,12 @@ fn preview(
                 egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                 Color32::WHITE,
             );
+            handle_mask_overlay(ui, &response, image, mask_ui);
         }
     });
 }
 
-/// Single wide compare card: the original on the left of a draggable divider and the
+/// Single wide compare card with original on the left of a draggable divider and the
 /// transparent cutout on the right, over the selected preview backdrop.
 fn split_preview(
     ui: &mut egui::Ui,
@@ -1245,9 +2003,15 @@ fn split_preview(
     original: Option<&TextureHandle>,
     transparent: Option<&TextureHandle>,
     height: f32,
+    mask_ui: &mut MaskInteraction<'_>,
 ) {
     card().inner_margin(12.0).show(ui, |ui| {
-        ui.strong("Compare (drag divider)");
+        let heading = if mask_ui.tool == MaskTool::Inspect {
+            "Compare (drag divider)"
+        } else {
+            "Compare (mask tool active)"
+        };
+        ui.strong(heading);
         let (rect, response) = ui.allocate_exact_size(
             egui::vec2(ui.available_width().max(1.0), height),
             Sense::click_and_drag(),
@@ -1260,18 +2024,20 @@ fn split_preview(
         // The divider maps onto the fitted image area, not the whole card, so the
         // pointer lands exactly where the split line is drawn.
         let image_rect = egui::Rect::from_center_size(rect.center(), size * scale);
-        if (response.dragged() || response.clicked())
-            && let Some(pointer) = response.interact_pointer_pos()
-        {
-            *split =
-                ((pointer.x - image_rect.left()) / image_rect.width().max(1.0)).clamp(0.02, 0.98);
-        }
-        if response.hovered()
-            && response
-                .hover_pos()
-                .is_some_and(|pointer| image_rect.contains(pointer))
-        {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        if mask_ui.tool == MaskTool::Inspect {
+            if (response.dragged() || response.clicked())
+                && let Some(pointer) = response.interact_pointer_pos()
+            {
+                *split = ((pointer.x - image_rect.left()) / image_rect.width().max(1.0))
+                    .clamp(0.02, 0.98);
+            }
+            if response.hovered()
+                && response
+                    .hover_pos()
+                    .is_some_and(|pointer| image_rect.contains(pointer))
+            {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
         }
         let painter = ui.painter_at(rect);
         draw_backdrop(&painter, rect, bg);
@@ -1310,6 +2076,9 @@ fn split_preview(
         );
         painter.circle_filled(knob, 10.0_f32, SURFACE);
         painter.circle_stroke(knob, 10.0_f32, egui::Stroke::new(2.0_f32, ACCENT));
+        if original.is_some() || transparent.is_some() {
+            handle_mask_overlay(ui, &response, image_rect, mask_ui);
+        }
     });
 }
 
@@ -1346,7 +2115,55 @@ fn draw_backdrop(painter: &egui::Painter, rect: egui::Rect, bg: PreviewBackgroun
 
 #[cfg(test)]
 mod tests {
-    use super::is_generated_cutout_stem;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use alphacut_maxxing::{Cutout, Device};
+
+    use super::{Completed, MAX_MASK_UNDO_STEPS, is_generated_cutout_stem};
+
+    #[test]
+    fn completed_mask_edits_track_revision_undo_and_reset() {
+        let model_mask: Arc<[u16]> = Arc::from(vec![65535; 16]);
+        let mut completed = Completed {
+            cutout: Cutout {
+                input: PathBuf::from("in.png"),
+                output: PathBuf::from("in_cutout.png"),
+                width: 4,
+                height: 4,
+                device: Device::Cpu,
+                fallback: None,
+                elapsed_ms: 1,
+            },
+            source_sha256: None,
+            original: None,
+            transparent: None,
+            original_rgba: None,
+            thumb_mask: None,
+            model_mask,
+            edited_mask: None,
+            undo_stack: Vec::new(),
+            mask_size: 4,
+            mask_revision: 0,
+            preview_strength: 0,
+            preview_mask_revision: 0,
+            saved_strength: 0,
+            saved_mask_revision: 0,
+        };
+        assert!(!completed.is_save_dirty(0));
+        for step in 0..=MAX_MASK_UNDO_STEPS {
+            let snapshot = completed.edited_mask.clone();
+            completed.push_undo(snapshot);
+            completed.edited_mask = Some(vec![step as u16; 16]);
+            completed.refresh_thumb_mask();
+        }
+        assert_eq!(completed.undo_stack.len(), MAX_MASK_UNDO_STEPS);
+        assert!(completed.is_save_dirty(0));
+        assert!(completed.reset_mask());
+        assert!(!completed.has_mask_edits());
+        assert!(completed.undo_mask());
+        assert!(completed.has_mask_edits());
+    }
 
     #[test]
     fn generated_cutout_stems_are_detected() {

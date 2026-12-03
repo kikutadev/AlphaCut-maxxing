@@ -178,6 +178,7 @@ cp "$REPO_ROOT/assets/icon.icns" "$RESOURCES_DIR/icon.icns"
 cp "$REPO_ROOT/licenses/BEN3-MIT.txt" "$LICENSES_DIR/BEN3-MIT.txt"
 cp "$REPO_ROOT/licenses/DINOv3.md" "$LICENSES_DIR/DINOv3.md"
 cp "$REPO_ROOT/licenses/THIRD-PARTY-NOTICES.md" "$LICENSES_DIR/THIRD-PARTY-NOTICES.md"
+cp -R "$REPO_ROOT/licenses/fonts" "$LICENSES_DIR/fonts"
 if [ -n "$MODEL" ]; then
     cp "$MODEL" "$MODEL_DIR/ben3-1024.onnx"
 fi
@@ -194,7 +195,10 @@ cp "$REPO_ROOT/README.md" "$STAGING/README.md"
 cp "$REPO_ROOT/README.ja.md" "$STAGING/README.ja.md"
 cp "$REPO_ROOT/LICENSE" "$STAGING/LICENSE"
 mkdir -p "$STAGING/licenses" "$STAGING/tools"
+cp "$REPO_ROOT/licenses/BEN3-MIT.txt" "$STAGING/licenses/BEN3-MIT.txt"
+cp "$REPO_ROOT/licenses/DINOv3.md" "$STAGING/licenses/DINOv3.md"
 cp "$REPO_ROOT/licenses/THIRD-PARTY-NOTICES.md" "$STAGING/licenses/THIRD-PARTY-NOTICES.md"
+cp -R "$REPO_ROOT/licenses/fonts" "$STAGING/licenses/fonts"
 # Ship the model bootstrap script and exporter so an extracted macOS release
 # ZIP can prepare the model directly.
 cp "$SCRIPT_DIR/prepare-model.sh" "$STAGING/tools/prepare-model.sh"

@@ -55,6 +55,8 @@ try {
     Copy-Item -LiteralPath (Join-Path $root 'integrations/flect/README.md'), (Join-Path $root 'integrations/flect/ben3-backend.patch') -Destination $flectDir
     Copy-Item -LiteralPath (Join-Path $root 'licenses/Flect-Apache-2.0.txt') -Destination $licensesDir
     Copy-Item -LiteralPath (Join-Path $root 'licenses/BEN3-MIT.txt'), (Join-Path $root 'licenses/DINOv3.md') -Destination $modelDir
+    Copy-Item -LiteralPath (Join-Path $root 'licenses/BEN3-MIT.txt'), (Join-Path $root 'licenses/DINOv3.md') -Destination $licensesDir
+    Copy-Item -LiteralPath (Join-Path $root 'licenses/fonts') -Destination $licensesDir -Recurse
     # Ship the model bootstrap scripts and the third-party notices so an
     # extracted GitHub Release ZIP is self-contained and can prepare the
     # model with tools/prepare-model.ps1 alone.

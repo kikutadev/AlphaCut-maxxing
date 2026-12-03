@@ -5,7 +5,10 @@ use std::{
     path::PathBuf,
 };
 
-use alphacut_maxxing::{Backend, Config, CutOptions, Engine, Job};
+use alphacut_maxxing::{
+    Backend, Config, CutOptions, DownloadPhase, Engine, Job, download_default_model,
+    has_custom_model_override, verify_expected_model_file,
+};
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
 use serde_json::json;
@@ -61,6 +64,18 @@ enum Command {
         /// Cutout strength from -100 (softer, preserves fine hair) to 100 (stronger, removes fringes).
         #[arg(long, default_value_t = 0, allow_hyphen_values = true, value_parser = clap::value_parser!(i8).range(-100..=100))]
         strength: i8,
+        /// Skip automatic download of the default BEN3 model when missing.
+        #[arg(long)]
+        no_download: bool,
+    },
+    /// Download and verify the default BEN3 1024px ONNX model from Hugging Face.
+    ///
+    /// Saves to `--output` or the per-user data directory and ignores global
+    /// `--model`, `--ort`, and `--backend` options.
+    DownloadModel {
+        /// Save the model to this path instead of the per-user data directory.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
     },
     /// Serve a local MCP tool over stdin and stdout.
     Mcp,
@@ -135,12 +150,34 @@ fn main() -> Result<()> {
             profile,
             flip_ensemble,
             strength,
+            no_download,
         } => {
             ensure!(
                 output.is_none() || inputs.len() == 1,
                 "--output requires exactly one input"
             );
             config.profile = profile;
+            if !no_download
+                && !has_custom_model_override(config.model.as_deref())
+                && !config.model_path()?.is_file()
+            {
+                let runtime = config.runtime_path()?;
+                ensure!(
+                    runtime.is_file(),
+                    "ONNX Runtime library is missing at {}. Install it first or pass --ort before cutting.",
+                    runtime.display()
+                );
+                if let Some(out) = output.as_ref() {
+                    ensure!(
+                        !out.exists(),
+                        "Output destination already exists at {}",
+                        out.display()
+                    );
+                }
+                if inputs.iter().any(|path| path.is_file()) {
+                    download_model_to_stderr(None)?;
+                }
+            }
             let jobs = inputs.into_iter().map(|input| Job {
                 input,
                 output: output.clone(),
@@ -150,6 +187,14 @@ fn main() -> Result<()> {
                 strength,
             };
             run_jobs(config, jobs, json, false, options)
+        }
+        Command::DownloadModel { output } => {
+            let saved = download_model_to_stderr(output.as_deref())?;
+            println!(
+                "{}",
+                alphacut_maxxing::strip_windows_verbatim(saved).display()
+            );
+            Ok(())
         }
         Command::Mcp => mcp::serve(config),
         Command::Doctor { json } => doctor(config, json),
@@ -369,6 +414,52 @@ fn run_jobs(
     Ok(())
 }
 
+fn download_model_to_stderr(output: Option<&std::path::Path>) -> Result<PathBuf> {
+    let target = match output {
+        Some(path) => path.to_path_buf(),
+        None => alphacut_maxxing::default_download_model_path()?,
+    };
+    let already_valid = verify_expected_model_file(&target).unwrap_or(false);
+    if !already_valid {
+        eprintln!(
+            "Downloading default BEN3 1024px ONNX model (412 MiB) from StudioYebisu-ship-it/AlphaCut-maxxing-ONNX..."
+        );
+        eprintln!(
+            "License notice: model includes Meta DINOv3 weights (https://huggingface.co/StudioYebisu-ship-it/AlphaCut-maxxing-ONNX/blob/main/DINOV3_LICENSE.md)."
+        );
+    }
+    let mut last_step: i32 = -1;
+    let mut announced_verify = false;
+    let path = download_default_model(output, |progress| match progress.phase {
+        DownloadPhase::Downloading => {
+            if already_valid {
+                return;
+            }
+            let pct = (progress.fraction() * 100.0).floor() as i32;
+            let bucket = pct / 10;
+            if bucket > last_step {
+                last_step = bucket;
+                let got_mb = progress.downloaded_bytes as f64 / (1024.0 * 1024.0);
+                let total_mb = progress.total_bytes as f64 / (1024.0 * 1024.0);
+                eprintln!("  {pct:>3}% ({got_mb:.1} / {total_mb:.1} MiB)");
+            }
+        }
+        DownloadPhase::Verifying => {
+            if !announced_verify {
+                announced_verify = true;
+                eprintln!("Verifying SHA-256 checksum...");
+            }
+        }
+    })?;
+    let ready = alphacut_maxxing::strip_windows_verbatim(path.clone());
+    if already_valid {
+        eprintln!("Verified existing BEN3 model at {}", ready.display());
+    } else {
+        eprintln!("Model ready at {}", ready.display());
+    }
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,5 +481,20 @@ mod tests {
     fn cut_rejects_out_of_range_strength() {
         let result = Cli::try_parse_from(["alphacut", "cut", "--strength", "150", "photo.jpg"]);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn download_model_and_no_download_flags_parse() {
+        let dl = Cli::parse_from(["alphacut", "download-model", "-o", "custom.onnx"]);
+        let Command::DownloadModel { output } = dl.command else {
+            panic!("expected download-model command");
+        };
+        assert_eq!(output, Some(PathBuf::from("custom.onnx")));
+
+        let cut = Cli::parse_from(["alphacut", "cut", "--no-download", "photo.jpg"]);
+        let Command::Cut { no_download, .. } = cut.command else {
+            panic!("expected cut command");
+        };
+        assert!(no_download);
     }
 }

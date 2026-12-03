@@ -4,38 +4,43 @@
 
 [English (README.md)](README.md)
 
-AlphaCut-maxxing は BEN3 モデルで画像の背景をローカルに透過させるアプリです。ソースリポジトリは [github.com/yebisu0529-ship-it/AlphaCut-maxxing](https://github.com/yebisu0529-ship-it/AlphaCut-maxxing) です。Rust + ONNX Runtime の単一エンジンが、デスクトップアプリ、右クリックメニュー連携、CLI、MCP Server の 4 つの入り口を支えています。推論はすべて手元のマシンで完結します。出力はフル解像度の RGBA PNG (ソフトアルファ付き) で元画像の隣に保存され、元画像自体は変更されません。PNG / JPEG / WebP / BMP / TIFF の静止画に対応し、EXIF の向きは推論前に反映され、読み込み上限は 16384x16384 と 50 メガピクセルです。Cargo パッケージは `alphacut-maxxing` (ライブラリ名は `alphacut_maxxing`) で、CLI バイナリは `alphacut`、デスクトップ GUI バイナリは `alphacut-desktop`、macOS のアプリバンドルは `AlphaCut-maxxing.app` として出荷されます。
+BEN3 モデルで画像の背景をローカルに透過させるアプリです。Rust + ONNX Runtime の単一エンジンがデスクトップアプリ (`alphacut-desktop` / `AlphaCut-maxxing.app`)、右クリックメニュー連携、CLI (`alphacut`)、MCP Server の 4 つの入り口を支えます。推論はすべて手元で完結し、全プラットフォームで GPU なしでも動作します (macOS `.app` と Linux tarball は MIT 版 ONNX Runtime 1.31.1 CPU ライブラリを同梱し、Windows 版は `install-runtime.ps1` で CPU + DirectML ランタイムを配置します)。また初回の対話操作 (`alphacut download-model`、`alphacut cut`、`alphacut-desktop`) ではシステムの `curl` 経由で API キーや Python 不要のまま `ben3-1024.onnx` を自動ダウンロードし、SHA-256 と MIT + Meta DINOv3 ライセンス付きで検証・配置します (MCP と Flect 連携では事前の取得・配置が必要です)。出力はフル解像度のソフトアルファ付き RGBA PNG として元画像の隣にアトミック保存され、元画像は変更されません。PNG / JPEG / WebP / BMP / TIFF の静止画に対応し、EXIF の向きを推論前に反映します (上限 16384x16384、50 メガピクセル)。ソースは [yebisu0529-ship-it/AlphaCut-maxxing](https://github.com/yebisu0529-ship-it/AlphaCut-maxxing) (Cargo パッケージ `alphacut-maxxing` / ライブラリ `alphacut_maxxing`)、プロダクトロゴは [assets/logo.png](assets/logo.png) です。
 
-## ブランドアセット
+## ショーケース
 
-`assets/` フォルダにブランド資産をまとめています。README 冒頭のヒーローバナーは `assets/banner.png`、プロダクトロゴは `assets/logo.png` です。アプリアイコンは `icon.png`、`icon-256.png`、`icon-64.png` の 3 サイズを用意し、Windows の実行ファイルには `build.rs` が `assets/app.rc` 経由で `icon.ico` を埋め込み、macOS バンドルには `icon.icns` を使います。Linux のメニュー連携は `assets/icon-256.png` を hicolor アイコンとして導入します。
+![AlphaCut-maxxing wipe demo](assets/demo-wipe.gif)
+
+Krea 2 のアニメキャラクターをローカルで透過した Before/After ワイプデモです。
+
+![AlphaCut-maxxing 3-subject comparison](assets/showcase-3subjects.png)
+
+逆光の Maine Coon 猫、レンジファインダーカメラ、Backlit Street Hair のポートレートについて Original / Transparent Cutout / Alpha Mask を並べた 3:2 比較シートです。掲載デモ用の 4 枚の入力画像は、いずれもリポジトリ作者が AlphaCut-maxxing 用に作成した AI 生成画像であり、本リポジトリの MIT ライセンスのもとで公開しています。
 
 ## 4 つの入り口
 
 ### デスクトップアプリ (`alphacut-desktop`)
 
-- ファイルやフォルダをウィンドウにドロップするとバッチ処理が始まります。フォルダは深さ 3 まで走査し、1 バッチは最大 64 枚です。**Choose images** ボタンや Ctrl+O (macOS は Cmd+O) でも開始できます。
-- Linux を Wayland で使う場合、上流の `winit` はドラッグ & ドロップでファイルドロップイベントを発行しないため、**Choose images** / Ctrl+O でバッチを開始するか、`WINIT_UNIX_BACKEND=x11` を付けて起動して X11/XWayland 経由で動かしてください。
-- プレビューの背景は `Checker` / `Dark` / `Light` / `Green` から切り替えられます。
-- 比較表示は左右に並べる `Side-by-side` と、ドラッグで境界を動かせる `Split Slider` の 2 種類です。
-- `2x flip ensemble` を有効にすると、左右反転させた入力で 2 回目の推論を行い、2 枚のマスクを平均します。髪の毛やグラスなどの細かいエッジが安定します。
-- **Settings** とプレビューツールバーの **Strength** スライダーで、カットアウトの積極さを `-100` から `100` の範囲でリアルタイムに調整できます (既定は `0`、プラスは淡いフリンジを除去、マイナスは細かい髪や半透明の部分を保持)。モデル推論の再実行は不要で、**Save adjusted PNG** を押すとキャッシュしたマスクから新しいカットアウトを保存します。`strength` も `settings.json` に保存されます。
-- 設定 (バックエンド、モデルパス、flip ensemble、strength、プレビュー背景、比較モード) は `settings.json` に保存され、次回の起動でも引き継がれます。Windows は `%APPDATA%\AlphaCut-maxxing`、macOS は `~/Library/Application Support/AlphaCut-maxxing`、Linux は `$XDG_CONFIG_HOME/alphacut-maxxing` (既定は `~/.config/alphacut-maxxing`) に置かれます。
-- 出力は元画像の隣に `<名前>_cutout.png` として書き込まれ、同名があると ` (2)`, ` (3)` の連番が付きます。書き込みは一時ファイル経由のアトミック処理で、途中まで書かれた PNG が既存ファイルを置き換えることはありません。結果ビューには元の解像度と、各画像を処理したデバイスが表示されます。
+- ファイルやフォルダをドロップ (深さ 3 まで走査、1 バッチ最大 64 枚)、または **Choose images** / Ctrl+O (macOS は Cmd+O) で開始します。Linux Wayland では上流の `winit` がファイルドロップイベントを発行しないため、**Choose images** / Ctrl+O を使うか `env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET ./alphacut-desktop` で起動してください。
+- プレビュー背景は `Checker` / `Dark` / `Light` / `Green`、比較表示は `Side-by-side` とドラッグ可能な `Split Slider` から切り替えられます。
+- 対話的な **Mask** バーで手動仕上げができます。**View** はマスクを編集せずに現在の比較表示を確認し、**Keep object** はクリックした連結前景領域 (約 10% 以上のアルファコアとソフトハロ) を残します (**Shift** + クリックで保持領域を追加)。**Remove object** は分離された不要な連結前景オブジェクトを取り除きます。
+- **Erase** / **Restore** ソフトブラシは **Brush** サイズ (`1%..=14%`) を調整でき、触れ合う被写体の分離や細部の修正をきれいに仕上げます (復元は元モデル前景の内側のみ)。**Undo** (Windows/Linux は Ctrl+Z、macOS は Cmd+Z、最大 12 ステップ) と **Reset mask** でやり直せます。
+- マスク編集とリアルタイム **Strength** スライダー (`-100` から `100`、既定 `0`、プラスで淡いフリンジを除去、マイナスで細かい髪や半透明を保持) はすべて Rust の純粋 CPU 処理で、追加 AI モデルダウンロードも GPU 要件もゼロです。**Save adjusted PNG** はキャッシュ済みマスクから再推論なしに連番付きの新規 `_cutout (N).png` として保存し、既存の出力は上書きしません。
+- カットアウト推論も GPU 不要で動作します (**Settings** の `Device: CPU`、`auto` は GPU 初期化失敗時に自動で CPU へフォールバック)。任意の `2x flip ensemble` は左右反転 2 パスの平均で髪やグラスの境界を安定させます。
+- 出力は `<名前>_cutout.png` (重複時は ` (2)`, ` (3)`) として保存され、結果ビューに元解像度・使用デバイス・CPU フォールバックの有無を表示します。設定は `settings.json` として `%APPDATA%\AlphaCut-maxxing` (Windows)、`~/Library/Application Support/AlphaCut-maxxing` (macOS)、`$XDG_CONFIG_HOME/alphacut-maxxing` (Linux、既定 `~/.config/alphacut-maxxing`) に保存されます。
 
 ### 右クリックメニュー / Quick Action
 
-- **Windows エクスプローラー** では、コンテキストメニュー項目 `AlphaCut-maxxing · 背景を透過` を、対応する各拡張子について `HKCU\Software\Classes\SystemFileAssociations` 配下に現在のユーザー権限で登録します。管理者権限は不要で、他のソフトに影響を与えずに解除できます。導入はデスクトップアプリの **Settings** か `alphacut menu install` で行います。Windows 11 では **その他のオプションを確認** の下に現れます。
-- **macOS Finder** では、導入すると Quick Action バンドル `AlphaCut-maxxing.workflow` が `~/Library/Services` に書き込まれ、画像ファイルの右クリックに **クイックアクション → AlphaCut-maxxing** が追加されます。導入方法は Windows と同じ `menu install` と **Settings** です。Quick Action はアプリを `--cut` 付きで呼び出します。Finder の **このアプリケーションで開く** への登録は意図的に行っておらず、画像ファイルの関連付けは変更されません。
-- **Linux** では、`alphacut menu install` (またはデスクトップアプリの **Settings**) を実行すると、`.desktop` ランチャー、hicolor PNG アイコン (`assets/icon-256.png`)、GNOME Files (Nautilus) スクリプト、KDE Dolphin サービスメニューが導入され、デスクトップとファイルマネージャーの右クリックから背景透過を実行できます。
-- `menu uninstall` で解除、`menu status` で導入状態を確認できます。
-- [Flect](integrations/flect/README.md) を使うと、Flect 自身のバッチ用エクスプローラー連携のバックエンドとして BEN3 を組み込めます。
+**Settings** か `alphacut menu install` で現在のユーザー向けに導入し、`menu uninstall` で解除、`menu status` で状態を確認します。
+
+- **Windows エクスプローラー** は対応拡張子ごとに `HKCU\Software\Classes\SystemFileAssociations` へ `AlphaCut-maxxing · 背景を透過` を登録します (管理者権限不要)。Windows 11 では **その他のオプションを確認** の下に表示されます。
+- **macOS Finder** は `~/Library/Services` に Quick Action `AlphaCut-maxxing.workflow` (`--cut` 呼び出し) を配置し、**クイックアクション → AlphaCut-maxxing** を追加します (**このアプリケーションで開く** には登録しません)。
+- **Linux** は `.desktop` ランチャー、hicolor PNG アイコン (`assets/icon-256.png`)、GNOME Files (Nautilus) スクリプト、KDE Dolphin サービスメニューを導入します。
+- [Flect](integrations/flect/README.md) 自身のバッチ用エクスプローラー連携のバックエンドとして使うこともできます。
 
 ### CLI (`alphacut`)
 
-Windows (PowerShell) では次のように実行します。
-
 ```powershell
+.\alphacut.exe download-model
 .\alphacut.exe cut photo.jpg illustration.png
 .\alphacut.exe cut --backend cpu --threads 8 photo.jpg -o photo-alpha.png
 .\alphacut.exe cut --backend gpu --adapter 0 --json photo.jpg
@@ -45,80 +50,77 @@ Windows (PowerShell) では次のように実行します。
 .\alphacut.exe menu install
 ```
 
-macOS / Linux では次のように実行します。
+macOS / Linux では `./alphacut` を同じサブコマンドで実行します。
 
-```bash
-./alphacut cut photo.jpg
-./alphacut doctor --json
-./alphacut menu install
-```
-
-- `cut` は 1 枚以上の画像を受け付けます。`--backend` は `auto` (GPU を試し、失敗したら CPU へフォールバック) / `cpu` / `gpu`。`--adapter` は Windows の DirectML デバイス番号、`--threads` はスレッド数、`--flip-ensemble` で反転 2 パスを有効化、`--strength -100..=100` でカットアウトの積極さを調整 (既定は `0`、プラスは淡いフリンジを除去、マイナスは細かい髪や半透明の部分を保持)、`--json` で入力ごとの JSON 結果、`--profile <prefix>` で ONNX Runtime のプロファイリングトレース、`-o` で単一入力の出力先 PNG を指定します。
-- `doctor` は解決済みのモデルパス、ランタイムライブラリ、要求したバックエンド、アクティブなデバイス、GPU フォールバックの有無などを表示します。`--json` で同じ内容を JSON として出力します。
-- `menu install` は現在のユーザー向けに右クリック連携を登録します (既定では CLI の隣にあるデスクトップ実行ファイルを使い、`--desktop <path>` で変更できます)。Windows ではレジストリ項目、macOS では Quick Action バンドル、Linux では `.desktop` ランチャーとファイルマネージャー連携が対象です。`menu uninstall` で解除、`menu status` で状態を表示します。
+- `cut` は 1 枚以上の画像を処理します。`--backend auto|cpu|gpu`、`--adapter <番号>` (Windows DirectML)、`--threads <数>`、`--flip-ensemble`、`--strength -100..=100` (既定 `0`)、`--no-download` (自動モデル取得を無効化)、`--json` (入力ごとの JSON 結果)、`--profile <prefix>` (ONNX Runtime トレース)、`-o <出力PNG>` (単一入力用) を指定できます。
+- `download-model` はピン留めした `ben3-1024.onnx` を API キー不要で `StudioYebisu-ship-it/AlphaCut-maxxing-ONNX` から取得し、SHA-256 検証のうえユーザーフォルダ (`-o <出力パス>` で変更可能) へ配置して `BEN3-MIT.txt` と `DINOv3.md` を同梱します。`cut` と `alphacut-desktop` も明示モデル上書きがなければ初回時に自動取得します。
+- `doctor` は解決済みモデル、ランタイムライブラリ、要求バックエンド、アクティブデバイス、GPU フォールバック理由を表示します (`--json` 対応)。
+- `menu install|uninstall|status` でユーザー向け右クリック連携を管理します (`--desktop <path>` でデスクトップ実行ファイルの場所を上書き可能)。
 
 ### MCP Server (`alphacut mcp`)
 
-`alphacut mcp` は同じエンジンを Model Context Protocol (stdio) 経由で AI クライアントに提供します。
+同じエンジンを Model Context Protocol (stdio) 経由で提供します。プロセスを起動したままにすると読み込み済みモデルを再利用でき、起動ユーザーと同じファイルシステム権限で動作します。
 
-- `remove_background` は `inputs` (絶対パスの画像 1 から 64 枚)、省略可能な `output` (1 入力のときだけ指定できる新規 `.png` の絶対パス)、省略可能な `flip_ensemble`、省略可能な `strength` (整数、`-100` から `100`、既定は `0`) を受け付け、画像ごとの成否、出力パス、解像度、デバイスを返します。元画像は保持されます。
-- `get_engine_status` は解決済みのモデル、ランタイムライブラリ、アクティブなバックエンドとデバイスを返し、実行前に環境を確認できます。最初の `remove_background` 呼び出しがセッションを初期化するまで、`active_device` は `null` で `engine_loaded` は `false` です。
-- MCP プロセスを起動したままにしておくと、読み込み済みのモデルを次回の呼び出しでも再利用します。Server は起動したユーザーと同じファイルシステム権限で動作します。
+- `remove_background` は `inputs` (絶対パス 1 から 64 枚)、任意の `output` (単一入力時の新規 `.png` 絶対パス)、任意の `flip_ensemble`、`strength` (`-100` から `100`、既定 `0`) を受け取り、画像ごとの成否・出力パス・解像度・デバイスを返します。
+- `get_engine_status` は解決済みモデル、ランタイム、アクティブなバックエンドとデバイスを返します (最初の `remove_background` 呼び出し前は `engine_loaded: false`、`active_device` は `null`)。
 
 ## 対応プラットフォーム
 
 | プラットフォーム | 状態 | CPU | GPU | ネイティブランタイム |
 | --- | --- | --- | --- | --- |
-| Windows x64 | 実機で検証済み | 対応 | DirectML | `tools/install-runtime.ps1` が配置する `onnxruntime.dll` + `DirectML.dll` (Windows ML 2.6.93、内包する ONNX Runtime 1.30.1) |
-| macOS Apple Silicon (arm64) | 実装と CI ビルドは整備済み、実機での検証は未実施 | 対応 | CoreML | `tools/install-runtime-macos.sh` が配置する `libonnxruntime.dylib` (ONNX Runtime 1.31.1) |
-| macOS Intel (x86_64) | システムのランタイムで動作 | 対応 | 非対応 | Homebrew の `onnxruntime` を `ALPHACUT_ORT` で指定 |
-| Linux x64 / arm64 | ファーストクラス対応 (ビルド済み tarball、デスクトップアプリ / CLI / MCP、メニュー連携) | 対応 | NVIDIA CUDA EP (`ALPHACUT_ORT` で CUDA 対応 `libonnxruntime.so` を指定、API 30 以上) | 同梱の MIT ライセンス ONNX Runtime 1.31.1 CPU (`libonnxruntime.so` + `libonnxruntime_providers_shared.so`)、`tools/install-runtime-linux.sh` で再配置 |
+| Windows x64 | 実機で検証済み | 対応 | DirectML | `tools/install-runtime.ps1` が配置する `onnxruntime.dll` + `DirectML.dll` (Windows ML 2.6.93、ONNX Runtime 1.30.1) |
+| macOS Apple Silicon (arm64) | 実装と CI ビルド済み、実機検証は未実施 | 対応 | CoreML | `tools/install-runtime-macos.sh` が配置する `libonnxruntime.dylib` (ONNX Runtime 1.31.1、macOS 14+ / `minos 14.0.0`) |
+| macOS Intel (x86_64) | システムのランタイムで動作 | 対応 | 非対応 | Homebrew `onnxruntime` を `ALPHACUT_ORT` で指定 |
+| Linux x64 リリース / arm64 ソースビルド | ファーストクラス対応 (`ubuntu-latest` 上でビルドした `x64` tarball、glibc 2.34 以上、GUI / CLI / MCP、メニュー連携) | 対応 | NVIDIA CUDA EP (`ALPHACUT_ORT` で API 30 以上を指定) | 同梱の MIT ONNX Runtime 1.31.1 CPU (`libonnxruntime.so` + `libonnxruntime_providers_shared.so`)、`install-runtime-linux.sh` で再配置 |
 
-- `auto` はまず GPU を試し、初期化できない場合は CPU にフォールバックします。フォールバックはすべての入り口で表示されます。
-- CoreML は `MLProgram` 形式、`FastPrediction` 特殊化、静的入力形状、全コンピュートユニットで動作します。コンパイル済みプログラムは `~/Library/Caches/AlphaCut-maxxing/coreml-cache` にキャッシュされ、`ALPHACUT_COREML_CACHE` で変更できます。
-- macOS 用のピン留め済み NuGet パッケージには `osx-arm64` のライブラリのみが含まれます。Intel Mac では `brew install onnxruntime` の後で `ALPHACUT_ORT` を設定してください (例 `/usr/local/lib/libonnxruntime.dylib`)。macOS では `/opt/homebrew/lib` と `/usr/local/lib` も自動的に検索されます。
-- Linux はファーストクラス対応です。リリース tarball `alphacut-maxxing-linux-x64.tar.gz` (`.sha256` 付き) には MIT ライセンスの ONNX Runtime 1.31.1 CPU ランタイム (`libonnxruntime.so` + `libonnxruntime_providers_shared.so`) が同梱され、`tools/install-runtime-linux.sh` が再配置し、`tools/package-linux.sh` がパッケージ化します。`ALPHACUT_ORT` を API 30 以上を公開する CUDA 対応 `libonnxruntime.so` に向けると NVIDIA CUDA Execution Provider が有効になり、システムパスの `/usr/local/lib` と `/usr/lib` もフォールバックとして使われます。`alphacut menu install` (またはデスクトップアプリの **Settings**) がデスクトップランチャーとファイルマネージャーの右クリック項目を導入します。
-- ランタイムライブラリは ONNX Runtime API 30 以上を公開している必要があります。
-- `tools/package-macos.sh` が組み立てる `AlphaCut-maxxing.app` は macOS 14 以降が対象です (ピン留めした ONNX Runtime 1.31.1 の arm64 dylib が `minos 14.0.0` を要求するため)。モデルは `Contents/Resources/model` に、ランタイムは `Contents/Frameworks` に格納されます。
+- `auto` は GPU を試して初期化できなければ CPU にフォールバックし、すべての入り口で結果を通知します。ランタイムは ONNX Runtime API 30 以上が必要です。
+- CoreML は `MLProgram` (`FastPrediction` 特殊化、静的入力形状、全コンピュートユニット) で動作し、コンパイル済みグラフをローカルキャッシュします。ピン留め済み macOS NuGet パッケージは `osx-arm64` のみ収録しており、Intel Mac では `brew install onnxruntime` の後、必要に応じて `ALPHACUT_ORT` に `/usr/local/lib/libonnxruntime.dylib` を指定してください。
+- パッケージングスクリプトは `tools/package-windows.ps1`、`tools/package-macos.sh` (macOS 14 以降向け `AlphaCut-maxxing.app`)、`tools/package-linux.sh` (`alphacut-maxxing-linux-x64.tar.gz` + `.sha256`) です。
 
 ## クイックスタート
 
 ### ビルド済みリリースパッケージ
 
-GitHub Releases から各プラットフォームのパッケージをダウンロードして展開します。Windows は `alphacut-maxxing-win-x64.zip`、macOS は `alphacut-maxxing-macos-arm64.zip`、Linux は `alphacut-maxxing-linux-x64.tar.gz` で、それぞれ `.sha256` チェックサムファイルが付きます。アーカイブには実行ファイル、ランタイムとモデルの準備スクリプト、同梱のサードパーティ通知が入っています。
+GitHub Releases から各プラットフォームのアーカイブと `.sha256` チェックサムを取得して展開します。実行ファイル、準備スクリプト、サードパーティ通知が同梱されています。
 
 **Windows (`alphacut-maxxing-win-x64.zip`)**
 
 ```powershell
+Expand-Archive .\alphacut-maxxing-win-x64.zip -DestinationPath .
+cd .\alphacut-maxxing-win-x64
 powershell -ExecutionPolicy Bypass -File .\install-runtime.ps1
-powershell -ExecutionPolicy Bypass -File .\tools\prepare-model.ps1
 .\alphacut-desktop.exe
 ```
 
-`install-runtime.ps1` が実行ファイルの隣にランタイム DLL を配置します。`tools\prepare-model.ps1` は最初の 1 回だけ `uv` を必要とし、展開したフォルダに `model\ben3-1024.onnx` を書き出します。スクリプトは `powershell -ExecutionPolicy Bypass -File` 経由で実行します。ダウンロードした ZIP の中身には Zone.Identifier マークが付き、既定の実行ポリシーでは直接実行できないためです。あとは `.\alphacut-desktop.exe` を起動するか、`.\alphacut.exe doctor` で構成を確認できます。
+`install-runtime.ps1` が CPU + DirectML ランタイム DLL を実行ファイルの隣に配置します。アプリ内の **Download BEN3 model (412 MiB)** ボタンか画像の選択・ドロップ、または CLI の `.\alphacut.exe download-model` で Python 不要のまま `ben3-1024.onnx` を自動取得・SHA-256 検証します。ダウンロードした ZIP 内のスクリプトには Zone.Identifier が付くため `-ExecutionPolicy Bypass` を指定してください。構成確認は `.\alphacut.exe doctor` で行えます。
 
 **macOS (`alphacut-maxxing-macos-arm64.zip`)**
 
 ```bash
-./tools/prepare-model.sh
+unzip alphacut-maxxing-macos-arm64.zip
+cd alphacut-maxxing-macos-arm64
 xattr -dr com.apple.quarantine "AlphaCut-maxxing.app"
 open "AlphaCut-maxxing.app"
 ```
 
-リリース ZIP には MIT ライセンスの `libonnxruntime.dylib` (Apple Silicon 用) が `AlphaCut-maxxing.app/Contents/Frameworks` に同梱されているため、ダウンロードした方は `./tools/prepare-model.sh` だけでよく、`~/Library/Application Support/AlphaCut-maxxing/model/ben3-1024.onnx` にモデルが書き出されます。同梱バンドルはアドホック署名のため、開く前に `xattr -dr com.apple.quarantine "AlphaCut-maxxing.app"` で macOS の隔離フラグを外してください。`install-runtime-macos.sh` が `~/Library/Application Support/AlphaCut-maxxing` に `libonnxruntime.dylib` を配置しますが、実行するのはランタイムを再導入するときか、`.app` を使わずスタンドアロンの CLI を使うときだけです。`AlphaCut-maxxing.app` は署名済みバンドルを書き換えずにそのまま開いてください。
+Apple Silicon 用の MIT `libonnxruntime.dylib` は `AlphaCut-maxxing.app/Contents/Frameworks` に同梱済みのため、アドホック署名バンドル向けの `xattr -dr com.apple.quarantine` 後、**Download BEN3 model (412 MiB)** ボタンか画像の選択・ドロップで `~/Library/Application Support/AlphaCut-maxxing/model/` へ自動ダウンロードして動作します。`./install-runtime-macos.sh` はランタイム再導入時か `.app` 外で単体 CLI を使う場合のみ実行してください。
 
 **Linux (`alphacut-maxxing-linux-x64.tar.gz`)**
 
 ```bash
 sha256sum -c alphacut-maxxing-linux-x64.tar.gz.sha256
 tar -xzf alphacut-maxxing-linux-x64.tar.gz
-./tools/prepare-model.sh
+cd alphacut-maxxing-linux-x64
 ./alphacut-desktop
 ```
 
-展開したフォルダには MIT ライセンスの ONNX Runtime 1.31.1 CPU (`libonnxruntime.so` + `libonnxruntime_providers_shared.so`) が同梱されているため、ダウンロードした方は `./tools/prepare-model.sh` だけでよく、`${XDG_DATA_HOME:-~/.local/share}/alphacut-maxxing/model/ben3-1024.onnx` にモデルが書き出されます。`./tools/install-runtime-linux.sh` はフォルダを移動したときやランタイムを入れ直すときに、同梱のランタイムを再配置します。`./alphacut-desktop` で GUI を開き、`./alphacut cut` と `./alphacut doctor` で CLI を使えます。`./alphacut menu install` が `.desktop` ランチャーと GNOME Files (Nautilus)、KDE Dolphin の右クリック項目を追加します。
+MIT ONNX Runtime 1.31.1 CPU ライブラリが同梱済みで、システムに `curl` が入っていれば **Download BEN3 model (412 MiB)**、画像の選択・ドロップ、または `./alphacut download-model` から `${XDG_DATA_HOME:-~/.local/share}/alphacut-maxxing/model/` へモデルを自動配置します。フォルダ移動後の再配置には `./install-runtime-linux.sh`、CLI には `./alphacut cut` / `./alphacut doctor`、メニュー導入には `./alphacut menu install` を使ってください。
 
-### Windows
+### ソースからビルド
+
+全プラットフォームで Rust 1.92 以上が必要です (`uv` は `tools/prepare-model.*` でローカル再変換したい場合のみ必要です)。
+
+**Windows** (MSVC Build Tools が必要)
 
 ```powershell
 cargo build --locked --release --target x86_64-pc-windows-msvc
@@ -128,9 +130,7 @@ cargo build --locked --release --target x86_64-pc-windows-msvc
 .\dist\alphacut-maxxing-win-x64\alphacut-desktop.exe
 ```
 
-ビルドには Rust 1.92 以上と MSVC Build Tools、モデル変換には最初の 1 回だけ `uv` が必要です。展開済みのリリースフォルダでは、DLL が足りないときに `.\install-runtime.ps1` を実行すると実行ファイルの隣にランタイムが配置されます。
-
-### macOS
+**macOS** (Xcode Command Line Tools が必要)
 
 ```bash
 cargo build --locked --release
@@ -140,9 +140,9 @@ cargo build --locked --release
 open dist/alphacut-maxxing-macos/"AlphaCut-maxxing.app"
 ```
 
-ビルドには Rust 1.92 以上と Xcode Command Line Tools、モデル変換には最初の 1 回だけ `uv` が必要です。`./tools/install-runtime-macos.sh` を `--dest` なしで実行すると `~/Library/Application Support/AlphaCut-maxxing` に `libonnxruntime.dylib` が配置され、署名済み `.app` を書き換えずに CLI やバンドルから読み込めます。`.app` を使わず CLI だけ動かす場合は `target/release/alphacut` を実行します。
+`./tools/install-runtime-macos.sh` を `--dest` なしで実行すると `~/Library/Application Support/AlphaCut-maxxing` に `libonnxruntime.dylib` が配置され、単体 `target/release/alphacut` や未変更の `.app` から読み込めます。
 
-### Linux
+**Linux** (GUI ビルドに X11 / Wayland / Mesa 開発パッケージ、実行にディスプレイサーバーが必要)
 
 ```bash
 cargo build --locked --release
@@ -151,26 +151,26 @@ export ALPHACUT_ORT=/path/to/libonnxruntime.so
 ./target/release/alphacut cut photo.jpg
 ```
 
-`libonnxruntime.so` を `/usr/local/lib` に置けば `ALPHACUT_ORT` は不要です。GUI をビルドするには X11 / Wayland / Mesa の開発パッケージが必要で、実行にはディスプレイサーバーが必要です。配布用パッケージは `tools/package-linux.sh` が組み立て、`tools/install-runtime-linux.sh` が MIT ライセンスの ONNX Runtime 1.31.1 CPU (`libonnxruntime.so` + `libonnxruntime_providers_shared.so`) を配置します。`ALPHACUT_ORT` を CUDA 対応の `libonnxruntime.so` (API 30 以上) に向けると、NVIDIA CUDA Execution Provider による GPU 推論も使えます。
+MIT CPU ランタイムは `./tools/install-runtime-linux.sh` で配置でき、`ALPHACUT_ORT` を CUDA 対応 `libonnxruntime.so` (API 30 以上) に向けると NVIDIA CUDA EP が有効になります。GUI は `./target/release/alphacut-desktop` で起動します。
 
-## モデルの用意と変換
+## モデルの用意と探索順序
 
-`tools/prepare-model.ps1` (Windows) と `tools/prepare-model.sh` (macOS / Linux) が、エンジンが読み込む ONNX グラフを作ります。ピン留めした [BEN3 safetensors チェックポイント](https://huggingface.co/StudioYebisu-ship-it/BEN3-safetensors-ComfyUI/tree/daa332318560b94800483f8670cbaf0c5dd1c4e9) と [ComfyUI-BEN3](https://github.com/yebisu0529-ship-it/ComfyUI-BEN3/tree/cfce04a13e61694af02745df5314a39ccf09498f) の `ben3_runtime.py` をダウンロードして SHA-256 を検証し、`uv` 管理の Python 3.13 環境にピン留め済みの依存パッケージを入れて `tools/export_ben3.py` を実行し、既定では `dist/model/ben3-1024.onnx` を書き出します。`--size 512|768|1024` で固定入力サイズを選べ、`--weights` / `--reference` / `--output` でローカルのファイルを再利用できます。
+既定では、`alphacut download-model`、`alphacut cut` (`--no-download` 指定時を除く)、`alphacut-desktop` (ダウンロードボタン押下時または初回バッチ実行時) がピン留め済みの [AlphaCut-maxxing-ONNX](https://huggingface.co/StudioYebisu-ship-it/AlphaCut-maxxing-ONNX) から認証なしで selected-head `ben3-1024.onnx` (`431,652,737` バイト) を取得し、SHA-256 を検証して `<user_data>/model/ben3-1024.onnx` に非上書きコミットするとともに MIT (`BEN3-MIT.txt`) と Meta DINOv3 (`DINOv3.md`) のライセンスファイルを隣に配置します。
 
-既定では selected-head 最適化が適用されます。これは [ben3-mlx](https://github.com/kikutadev/ben3-mlx/tree/6788e4467a33e3d2dd15512c48c124e13c886830) から取った手法で、分類器が選んだマスクヘッドを ArgMax で特定し、そのヘッドの畳み込み重みだけを Gather するようグラフを書き換えます。最後の空間畳み込みとポイントワイズ畳み込みでは、使われない 2 つのヘッドは実行されません。元の 3 ヘッド構成のグラフを比較用に書き出すには `--all-mask-heads` (`-AllMaskHeads`) を付けます。
+ソースから ONNX 変換を再現・変更したい場合は、`tools/prepare-model.ps1` (Windows) と `tools/prepare-model.sh` (macOS / Linux) を使ってピン留めした [BEN3 safetensors チェックポイント](https://huggingface.co/StudioYebisu-ship-it/BEN3-safetensors-ComfyUI/tree/daa332318560b94800483f8670cbaf0c5dd1c4e9) と [ComfyUI-BEN3](https://github.com/yebisu0529-ship-it/ComfyUI-BEN3/tree/cfce04a13e61694af02745df5314a39ccf09498f) の `ben3_runtime.py` を取得し、`uv` 管理の Python 3.13 環境で `tools/export_ben3.py` から `dist/model/ben3-1024.onnx` を生成できます。`--size 512|768|1024` で入力サイズを選び、`--weights` / `--reference` / `--output` でローカルファイルを再利用できます (自動探索は `ben3-1024.onnx` を探すため、`512` や `768` のカスタムモデルを使う場合は `--model`、`ALPHACUT_MODEL`、またはデスクトップ **Settings** で指定してください)。
 
-推論パイプラインの残りは Rust 側が担います。Lanczos4 で固定サイズへリサイズし、ImageNet の平均と標準偏差で正規化し、固定サイズで推論し、予測アルファをバイリニアで元解像度へ拡大してから、既存のアルファチャンネルにマスクを掛けてソフトアルファとして合成します。完全に透明なピクセル (`alpha == 0`) は RGB チャンネルが 0 に設定され、除去した背景の内容がファイルに残らず、出力もコンパクトになります。入力の ICC カラープロファイルは出力 PNG に保持されます。出力はアトミックに書き込まれるため、途中まで書かれた PNG が既存ファイルを置き換えることはありません。`--flip-ensemble` (GUI では 2x flip ensemble) を付けると、反転入力による 2 回目の推論とマスク平均が追加されます。
+既定では [ben3-mlx](https://github.com/kikutadev/ben3-mlx/tree/6788e4467a33e3d2dd15512c48c124e13c886830) の selected-mask-head 最適化を適用し、ArgMax + Gather で未使用の 2 ヘッドを実行しません (元の 3 ヘッド構成は `--all-mask-heads` / `-AllMaskHeads`)。Rust パイプラインは Lanczos4 リサイズ、ImageNet 正規化、推論、バイリニア拡大、既存アルファとの乗算、完全透明ピクセル (`alpha == 0`) の RGB ゼロ化、ICC プロファイル保持、アトミック書き込みを行います。
 
-モデルとランタイムの探索順序は次のとおりです。
+探索順序 (最初に一致したものが優先):
 
-- `--model` / `--ort` フラグとデスクトップの **Settings** が最優先で、次いで環境変数 `ALPHACUT_MODEL`、`ALPHACUT_ORT`、`ALPHACUT_COREML_CACHE`。レガシー名の `BEN3_MODEL`、`BEN3_ORT`、`BEN3_COREML_CACHE` も引き続きフォールバックとして認識されます。
-- ユーザーのデータとキャッシュの場所は、Windows が `%LOCALAPPDATA%\AlphaCut-maxxing` (レガシー名は `BEN3 Cutout`)、macOS が `~/Library/Application Support/AlphaCut-maxxing` と `~/Library/Caches/AlphaCut-maxxing/coreml-cache` (レガシー名は `BEN3 Cutout` と `ben3-cutout`)、Linux が `${XDG_DATA_HOME:-~/.local/share}/alphacut-maxxing` と `${XDG_CACHE_HOME:-~/.cache}/alphacut-maxxing/runtime-cache` (レガシー名は `ben3-cutout`)。従来名のフォルダが存在すれば、そちらもフォールバックとして使われます。
-- モデルのフォールバック先は、実行ファイルの隣の `model/ben3-1024.onnx`、macOS `.app` 内の `Contents/Resources/model`、ユーザーのデータフォルダ内の `model/ben3-1024.onnx` (Windows は `%LOCALAPPDATA%\AlphaCut-maxxing\model\ben3-1024.onnx`、macOS は `~/Library/Application Support/AlphaCut-maxxing/model/ben3-1024.onnx`、Linux は `${XDG_DATA_HOME:-~/.local/share}/alphacut-maxxing/model/ben3-1024.onnx`)。
-- ランタイムのフォールバック先は、この探索順で、実行ファイルの隣、macOS では `.app` 内の `Contents/Frameworks`・`/opt/homebrew/lib`・`/usr/local/lib`・`~/Library/Application Support/AlphaCut-maxxing`、Linux では `${XDG_DATA_HOME:-~/.local/share}/alphacut-maxxing`・`/usr/local/lib`・`/usr/lib`・`/usr/lib/x86_64-linux-gnu`・`/usr/lib/aarch64-linux-gnu`・`/usr/lib64`。
+- **明示指定** (`--model` / `--ort` フラグやデスクトップ **Settings**) が最優先で、次いで環境変数 `ALPHACUT_MODEL`、`ALPHACUT_ORT`、`ALPHACUT_COREML_CACHE`。未設定時はレガシーの `BEN3_MODEL`、`BEN3_ORT`、`BEN3_COREML_CACHE` にフォールバックします。
+- **モデル探索** は実行ファイルの隣の `model/ben3-1024.onnx`、macOS `.app` 内の `Contents/Resources/model`、ユーザーデータフォルダ内の `model/ben3-1024.onnx` の順です。
+- **ランタイム探索** は実行ファイルの隣、次いで macOS は `.app` 内の `Contents/Frameworks`・`/opt/homebrew/lib`・`/usr/local/lib`・`~/Library/Application Support/AlphaCut-maxxing`、Linux は `${XDG_DATA_HOME:-~/.local/share}/alphacut-maxxing`・`/usr/local/lib`・`/usr/lib`・`/usr/lib/x86_64-linux-gnu`・`/usr/lib/aarch64-linux-gnu`・`/usr/lib64` の順です。
+- **ユーザーフォルダ** は `%LOCALAPPDATA%\AlphaCut-maxxing` (Windows)、`~/Library/Application Support/AlphaCut-maxxing` (macOS)、`${XDG_DATA_HOME:-~/.local/share}/alphacut-maxxing` (Linux) を使い、レガシー名の `BEN3 Cutout` / `ben3-cutout` もフォールバックとして認識します。キャッシュは `~/Library/Caches/AlphaCut-maxxing/coreml-cache` (macOS) と `${XDG_CACHE_HOME:-~/.cache}/alphacut-maxxing/runtime-cache` (Linux) です。
 
 ## MCP クライアント設定
 
-MCP クライアントの設定には CLI の絶対パスと引数 `mcp` を指定します。
+CLI の絶対パスと引数 `["mcp"]` を指定します (Windows 例):
 
 ```json
 {
@@ -183,7 +183,7 @@ MCP クライアントの設定には CLI の絶対パスと引数 `mcp` を指�
 }
 ```
 
-macOS の `.app` ではバンドル内の実行ファイルを指定します。
+macOS `.app`:
 
 ```json
 {
@@ -196,11 +196,11 @@ macOS の `.app` ではバンドル内の実行ファイルを指定します。
 }
 ```
 
-これで `remove_background` と `get_engine_status` の両方がクライアントから使えます。たとえば `C:\Photos\portrait.jpg` や `/Users/you/Photos/portrait.jpg` の背景透過を依頼すると、入力の隣に PNG を書き出すか、`output` で別の場所の新規 `.png` パスを指定できます。
+`remove_background` と `get_engine_status` の両方が利用できます。`C:\Photos\portrait.jpg` や `/Users/you/Photos/portrait.jpg` のような絶対パスを渡すと入力の隣に保存され、`output` で別の新規 `.png` パスも指定できます。
 
 ## 数値一致検証
 
-`tools/check_parity.py` が、Rust エンジンと ComfyUI-BEN3 の FP32 ベースライン (ピン留めした参照実装を PyTorch FP32 / CPU で実行) を、エクスポートした `selected-head` グラフ越しに比較します。3 枚の参照画像での結果は次のとおりです。
+`tools/check_parity.py` による Rust エンジン (`selected-head` グラフ) と ComfyUI-BEN3 PyTorch FP32 CPU ベースラインの比較結果:
 
 | 画像 | サイズ (px) | アルファ MAE (8bit) | 最大誤差 (8bit) | ComfyUI との IoU | GPU と CPU の IoU |
 | --- | --- | --- | --- | --- | --- |
@@ -208,18 +208,23 @@ macOS の `.app` ではバンドル内の実行ファイルを指定します。
 | `messi.jpg` | 548x342 | 0.0243 | 37 | 0.999244 | 1.000000 |
 | `illustration.png` | 540x811 | 0.0130 | 12 | 0.999920 | 1.000000 |
 
-IoU はアルファ 0.5 を境としたマスクの一致率です。GPU 行は Windows の DirectML で測定し、DirectML と CPU の出力差は全サンプルでアルファ 8bit 換算 1 段階以内でした。
+IoU はアルファ 0.5 を閾値とした一致率です。GPU は Windows DirectML で測定し、全サンプルで DirectML と CPU の差は 8bit アルファ換算 1 段階以内でした。
 
 ## Flect 連携
 
-[Flect 連携](integrations/flect/README.md) は、`9caf61b33995360e9e7b790532f7ddd7ca408bbb` にピン留めした [Flect](https://github.com/Ko7ayuki/Flect/tree/9caf61b33995360e9e7b790532f7ddd7ca408bbb) のビルドへパッチを当て、AI 背景透過アクションから AlphaCut-maxxing を呼び出せるようにします。エクスプローラーのコマンド、進捗表示、キャンセル、出力名は Flect 側が持ち、パッチ済みビルドは `alphacut flect --manifest <file>` を呼び出します。マニフェストは input / output ペアの JSON 配列で、CLI は 1 つの推論セッションでバッチを処理し、ファイルごとに 1 行の JSON を返します。`FLECT_BEN3_EXE` 環境変数で `alphacut.exe` の場所を伝えます。
+[integrations/flect/README.md](integrations/flect/README.md) は `9caf61b33995360e9e7b790532f7ddd7ca408bbb` にピン留めした [Flect](https://github.com/Ko7ayuki/Flect/tree/9caf61b33995360e9e7b790532f7ddd7ca408bbb) へパッチを当て、AI 背景透過アクションから `alphacut flect --manifest <file>` (input/output ペアの JSON 配列を 1 セッションで処理し、ファイルごとに 1 行の JSON を返す) を呼び出します。エクスプローラー連携・進捗・キャンセル・出力名は Flect 側が担い、`FLECT_BEN3_EXE` で `alphacut.exe` を指定します。
 
 ## 上流プロジェクトとライセンス
 
-- [PramaLLC/BEN3](https://github.com/PramaLLC/BEN3/tree/852e1a702beec9ab1d2fed2f09c9e36899f14c4e) が公開されているマルチ仮説ジェネレーターを提供しています。商用の融合ネットワークはプロプライエタリです。
-- [ComfyUI-BEN3](https://github.com/yebisu0529-ship-it/ComfyUI-BEN3/tree/cfce04a13e61694af02745df5314a39ccf09498f) が参照実装と数値の基準を提供しています。
-- [Studio Yebisu BEN3 safetensors](https://huggingface.co/StudioYebisu-ship-it/BEN3-safetensors-ComfyUI/tree/daa332318560b94800483f8670cbaf0c5dd1c4e9) が検証済みチェックポイントを提供しています。
-- [ben3-mlx](https://github.com/kikutadev/ben3-mlx/tree/6788e4467a33e3d2dd15512c48c124e13c886830) が selected-head グラフ最適化の着想元です。
-- [Flect](https://github.com/Ko7ayuki/Flect/tree/9caf61b33995360e9e7b790532f7ddd7ca408bbb) がエクスプローラー連携の接点とバッチ契約を提供しています。
+- [PramaLLC/BEN3](https://github.com/PramaLLC/BEN3/tree/852e1a702beec9ab1d2fed2f09c9e36899f14c4e) 公開マルチ仮説ジェネレーター (商用の融合ネットワークはプロプライエタリ)。
+- [ComfyUI-BEN3](https://github.com/yebisu0529-ship-it/ComfyUI-BEN3/tree/cfce04a13e61694af02745df5314a39ccf09498f) 参照実装と数値基準。
+- [Studio Yebisu BEN3 safetensors](https://huggingface.co/StudioYebisu-ship-it/BEN3-safetensors-ComfyUI/tree/daa332318560b94800483f8670cbaf0c5dd1c4e9) 検証済みチェックポイント。
+- [AlphaCut-maxxing-ONNX](https://huggingface.co/StudioYebisu-ship-it/AlphaCut-maxxing-ONNX) selected-head `ben3-1024.onnx` の自動ダウンロード配布先。
+- [ben3-mlx](https://github.com/kikutadev/ben3-mlx/tree/6788e4467a33e3d2dd15512c48c124e13c886830) selected-mask-head グラフ最適化の着想元。
+- [Flect](https://github.com/Ko7ayuki/Flect/tree/9caf61b33995360e9e7b790532f7ddd7ca408bbb) エクスプローラー連携の接点とバッチ契約。
 
-アプリ本体のソースは [MIT](LICENSE) です。DINOv3 にはこのリポジトリの MIT とは別個のライセンス ([licenses/DINOv3.md](licenses/DINOv3.md)) が適用されるため、配布するモデルファイルとその ONNX 派生物には [BEN3 の表記](licenses/BEN3-MIT.txt) と DINOv3 のライセンスファイルを、Flect パッチには [Flect の Apache 2.0 ライセンス](licenses/Flect-Apache-2.0.txt) を添えてください。Windows ML ランタイムは Microsoft が別途提供・ライセンスしており、`tools/package-windows.ps1 -WithRuntime` で作成した Windows バンドルは Microsoft の別個の再頒布条件に基づいてこれを再配布するため、ランタイムを同梱する配布物には `Windows-ML-LICENSE.txt` と `Windows-ML-ThirdPartyNotices.txt` を添えてください。macOS と Linux のランタイム導入スクリプト (`tools/install-runtime-macos.sh`、`tools/install-runtime-linux.sh`) は `ONNXRuntime-LICENSE.txt` と `ONNXRuntime-ThirdPartyNotices.txt` を配置し、これらもランタイムを同梱する配布物に添えます。リリースパッケージ (`alphacut-maxxing-win-x64.zip`、`alphacut-maxxing-macos-arm64.zip`、`alphacut-maxxing-linux-x64.tar.gz`) には、埋め込みフォント、直接依存する Rust クレート、モデル / 連携 / ランタイムの各通知をまとめた [licenses/THIRD-PARTY-NOTICES.md](licenses/THIRD-PARTY-NOTICES.md) も同梱されます。
+再配布時に添えるライセンスと表記:
+
+- **コードとパッチ** は本リポジトリが [MIT](LICENSE)、Flect パッチが [Apache 2.0](licenses/Flect-Apache-2.0.txt) です。
+- **BEN3 / DINOv3 モデル** の配布物と ONNX 派生物には [licenses/BEN3-MIT.txt](licenses/BEN3-MIT.txt) と別個ライセンスの [licenses/DINOv3.md](licenses/DINOv3.md) を添えてください。
+- **ランタイムと通知** は Microsoft の別個再頒布条件 (`tools/package-windows.ps1 -WithRuntime`) に基づく `Windows-ML-LICENSE.txt` / `Windows-ML-ThirdPartyNotices.txt`、macOS / Linux ランタイム導入スクリプトが配置する `ONNXRuntime-LICENSE.txt` / `ONNXRuntime-ThirdPartyNotices.txt`、および全リリースパッケージ同梱の [licenses/THIRD-PARTY-NOTICES.md](licenses/THIRD-PARTY-NOTICES.md) (埋め込みフォント・直接依存 Rust クレート・モデル / 連携 / ランタイム通知を集約) を保持してください。

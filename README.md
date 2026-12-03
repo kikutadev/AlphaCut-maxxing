@@ -4,32 +4,43 @@
 
 [日本語版 (README.ja.md)](README.ja.md)
 
-AlphaCut-maxxing removes image backgrounds locally with the BEN3 model. One Rust + ONNX Runtime engine backs all four entrypoints (desktop app, right-click menu integrations, CLI and MCP server). All inference runs on your machine. Cutouts are saved as full-resolution RGBA PNGs with soft alpha beside the originals, which are never modified. PNG, JPEG, WebP, BMP and TIFF still images are supported, EXIF orientation is applied before inference, and loading is capped at 16384x16384 and 50 megapixels. The source lives in the [yebisu0529-ship-it/AlphaCut-maxxing](https://github.com/yebisu0529-ship-it/AlphaCut-maxxing) repository, and the product logo is [assets/logo.png](assets/logo.png).
+Local background removal powered by BEN3. One Rust + ONNX Runtime engine backs all four entrypoints (desktop app, right-click menus, CLI and MCP server). Everything runs on your machine, with full CPU support on all platforms (MIT ONNX Runtime 1.31.1 CPU libraries are bundled in the macOS `.app` and Linux tarball, and Windows stages CPU + DirectML ONNX Runtime via `install-runtime.ps1`). On first interactive use (`alphacut download-model`, `alphacut cut`, or `alphacut-desktop`), `ben3-1024.onnx` downloads automatically from Hugging Face via system `curl` with SHA-256 verification under MIT and Meta DINOv3 terms, needing no Python or API key (MCP and Flect require preparing or downloading the model beforehand). Outputs are written atomically as full-resolution RGBA PNGs with soft alpha beside the originals, leaving source files untouched. Supports PNG, JPEG, WebP, BMP and TIFF still images with EXIF orientation applied before inference, up to 16384x16384 and 50 megapixels. Source lives at [yebisu0529-ship-it/AlphaCut-maxxing](https://github.com/yebisu0529-ship-it/AlphaCut-maxxing), with the product logo at [assets/logo.png](assets/logo.png).
+
+## Showcase
+
+![AlphaCut-maxxing wipe demo](assets/demo-wipe.gif)
+
+Before/After animated wipe loop on a Krea 2 anime character, cut out locally with AlphaCut-maxxing.
+
+![AlphaCut-maxxing 3-subject comparison](assets/showcase-3subjects.png)
+
+3:2 comparison sheet showing Original, Transparent Cutout and Alpha Mask for a backlit Maine Coon cat, a mechanical rangefinder camera and a Backlit Street Hair portrait. All showcase inputs are AI-generated demo images created by the repository author for AlphaCut-maxxing and distributed under the repository MIT license.
 
 ## Entrypoints
 
 ### Desktop GUI (`alphacut-desktop`)
 
-- Drag files or folders onto the window to start a batch. Folders are scanned up to depth 3 and a batch takes at most 64 images. **Choose images** and Ctrl+O (Cmd+O on macOS) also start a batch.
-- On Linux under Wayland, upstream `winit` drag-and-drop does not emit file drop events, so start a batch with **Choose images** / Ctrl+O or launch the app with `WINIT_UNIX_BACKEND=x11` to run through X11/XWayland.
-- The preview pane switches between `Checker`, `Dark`, `Light` and `Green` backdrops behind the transparent result.
-- Comparison runs as `Side-by-side` columns or an interactive `Split Slider` you drag across the image.
-- The optional `2x flip ensemble` runs a mirrored second pass and averages the two masks, which steadies tricky edges such as hair and glass.
-- The interactive **Strength** slider in **Settings** and the preview toolbar adjusts cutout aggressiveness from `-100` to `100` (default `0`; positive removes faint fringes, negative preserves fine hair or semi-transparent detail) in real time without re-running model inference, and **Save adjusted PNG** writes a new cutout from the cached mask. `strength` also persists in `settings.json`.
-- Preferences (backend, model path, flip ensemble, strength, backdrop, comparison mode) persist in `settings.json` under `%APPDATA%\AlphaCut-maxxing` on Windows, `~/Library/Application Support/AlphaCut-maxxing` on macOS and `$XDG_CONFIG_HOME/alphacut-maxxing` (default `~/.config/alphacut-maxxing`) on Linux.
-- Each result is written atomically as `<name>_cutout.png` beside the original, with ` (2)`, ` (3)` suffixes when the name is taken. The result view shows the source resolution and the device that processed each image, and reports CPU fallback when the GPU path failed.
+- Drop files or folders onto the window (folders scan up to depth 3, max 64 images per batch), or open files with **Choose images** / Ctrl+O (Cmd+O on macOS). On Linux Wayland, upstream `winit` does not emit file drop events, so use **Choose images** / Ctrl+O or launch with `env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET ./alphacut-desktop`.
+- Preview cutouts over `Checker`, `Dark`, `Light` or `Green` backdrops in `Side-by-side` or draggable `Split Slider` comparison modes.
+- Refine cutouts in the interactive **Mask** bar. **View** inspects the current comparison without altering the mask, **Keep object** isolates the clicked connected foreground region (~10% alpha core plus soft edge halo; **Shift** + click adds another kept region), and **Remove object** drops a clicked connected foreground object without disturbing separate subjects.
+- **Erase** and **Restore** soft brushes with adjustable **Brush** size (`1%..=14%`) separate touching objects or clean fine edges, restoring only inside the original model foreground. **Undo** (Ctrl+Z on Windows/Linux, Cmd+Z on macOS, up to 12 steps) and **Reset mask** revert edits.
+- All mask editing and the live **Strength** slider (`-100` to `100`, default `0`, where positive trims faint fringes and negative preserves fine hair or semi-transparent detail) run purely on CPU in Rust with zero extra AI model downloads and zero GPU requirement. **Save adjusted PNG** exports from the cached mask without re-running inference, writing a new numbered `_cutout (N).png` file without overwriting earlier outputs.
+- Cutout inference also runs without a GPU by choosing `Device: CPU` in **Settings**, while `auto` falls back to CPU automatically when GPU initialization fails. Optional `2x flip ensemble` averages a mirrored second pass to steady tricky edges like hair and glass.
+- Results save as `<name>_cutout.png` beside each source file (` (2)`, ` (3)` on collisions) and report source resolution, active device and any CPU fallback. Preferences (backend, model path, flip ensemble, strength, backdrop, comparison mode) persist in `settings.json` under `%APPDATA%\AlphaCut-maxxing` (Windows), `~/Library/Application Support/AlphaCut-maxxing` (macOS) or `$XDG_CONFIG_HOME/alphacut-maxxing` (Linux, default `~/.config/alphacut-maxxing`).
 
 ### Right-click integration
 
-- **Windows Explorer**: the entry `AlphaCut-maxxing · 背景を透過` is registered per user under `HKCU\Software\Classes\SystemFileAssociations` for every supported extension, so no admin rights are needed and removal touches nothing else. Install it from the desktop app's **Settings** or with `alphacut menu install`; on Windows 11 it appears under **Show more options**.
-- **macOS Finder**: installing writes the Quick Action bundle `AlphaCut-maxxing.workflow` into `~/Library/Services`, which adds **Quick Actions → AlphaCut-maxxing** to the Finder context menu for image files. The same `menu install` and **Settings** control covers it. The Quick Action invokes the app via `--cut`, while Finder **Open With** is intentionally not registered.
-- **Linux desktop and file managers**: `alphacut menu install` (or the desktop app's **Settings**) installs a `.desktop` launcher, a hicolor PNG icon taken from `assets/icon-256.png`, a GNOME Files (Nautilus) script and a KDE Dolphin service menu, so the cutout action appears in the desktop application menu and in both file managers.
-- `menu uninstall` removes the integration and `menu status` reports whether it is installed. Right-click integration covers Windows, macOS and Linux.
-- Alternatively, [Flect](integrations/flect/README.md) can add BEN3 as the engine behind its own batch Explorer integration.
+Install per user from **Settings** or `alphacut menu install`, remove with `menu uninstall`, and inspect with `menu status`.
+
+- **Windows Explorer** registers `AlphaCut-maxxing · 背景を透過` under `HKCU\Software\Classes\SystemFileAssociations` for every supported extension, requiring no admin rights. On Windows 11 it appears under **Show more options**.
+- **macOS Finder** writes the Quick Action `AlphaCut-maxxing.workflow` into `~/Library/Services` (invoking `--cut`), adding **Quick Actions → AlphaCut-maxxing** without registering Finder **Open With**.
+- **Linux** installs a `.desktop` launcher, a hicolor PNG icon (`assets/icon-256.png`), a GNOME Files (Nautilus) script and a KDE Dolphin service menu.
+- Alternatively, [Flect](integrations/flect/README.md) can use AlphaCut-maxxing as the backend for its own batch Explorer menu.
 
 ### CLI (`alphacut`)
 
 ```powershell
+.\alphacut.exe download-model
 .\alphacut.exe cut photo.jpg illustration.png
 .\alphacut.exe cut --backend cpu --threads 8 photo.jpg -o photo-alpha.png
 .\alphacut.exe cut --backend gpu --adapter 0 --json photo.jpg
@@ -39,71 +50,75 @@ AlphaCut-maxxing removes image backgrounds locally with the BEN3 model. One Rust
 .\alphacut.exe menu install
 ```
 
-- `cut` accepts one or more images. `--backend` is `auto` (try the GPU, fall back to CPU), `cpu` or `gpu`; `--adapter` selects a DirectML device index on Windows; `--threads` sets the intra-op thread count; `--flip-ensemble` enables the mirrored second pass; `--strength <-100..100>` adjusts cutout aggressiveness (default `0`, positive removes faint fringes, negative preserves fine hair or semi-transparent detail); `--json` emits one JSON result per input; `--profile <prefix>` writes an ONNX Runtime profiling trace; `-o` routes a single input to one new PNG path.
-- `doctor` prints the resolved model path, runtime library, requested backend, active device and any GPU fallback reason. `--json` emits the same report as JSON for scripts.
-- `menu install` registers the right-click integration for the current user (it defaults to the desktop executable beside the CLI, and `--desktop <path>` points elsewhere), `menu uninstall` removes it, `menu status` reports its state.
+- `cut` processes one or more images with `--backend auto|cpu|gpu`, `--adapter <index>` (Windows DirectML), `--threads <n>` (intra-op threads), `--flip-ensemble`, `--strength <-100..100>` (default `0`), `--no-download` (skip automatic first-run download), `--json` (one JSON result per input), `--profile <prefix>` (ONNX Runtime trace) and `-o <path>` (single-input output PNG).
+- `download-model` downloads and SHA-256-verifies the pinned `ben3-1024.onnx` model into the per-user folder without an API key (`-o <path>` selects a custom path), writing `BEN3-MIT.txt` and `DINOv3.md` beside it. `cut` and `alphacut-desktop` also download it automatically on first use unless a custom model path override is set.
+- `doctor` prints the resolved model, runtime library, requested backend, active device and any GPU fallback reason (`--json` for machine-readable output).
+- `menu install|uninstall|status` manages the per-user right-click integration (`--desktop <path>` overrides the desktop executable beside the CLI).
 
 ### MCP server (`alphacut mcp`)
 
-`alphacut mcp` serves the same engine over the Model Context Protocol on stdio for AI clients.
+Serves the engine over Model Context Protocol on stdio. Keep the process running to reuse the loaded model; it runs with the launching user's filesystem permissions.
 
-- `remove_background` takes `inputs` (1 to 64 absolute image paths), an optional `output` (absolute path to a new `.png`, for a single input), an optional `flip_ensemble` flag and an optional `strength` integer (`-100` to `100`, default `0`). It returns per-image success, output path, dimensions and device, and preserves the originals.
-- `get_engine_status` reports the resolved model, runtime library, active backend and device so a client can check the setup before cutting. Until the first `remove_background` call initializes the session, `active_device` is `null` (`engine_loaded: false`).
-- Keep the process running between calls to reuse the loaded model. The server runs with the same filesystem access as the user who launched it.
+- `remove_background` accepts `inputs` (1 to 64 absolute image paths), optional `output` (new absolute `.png` path for a single input), optional `flip_ensemble` and optional `strength` (`-100` to `100`, default `0`), returning per-image status, output path, dimensions and device.
+- `get_engine_status` reports the resolved model, runtime library, active backend and device (`engine_loaded: false` and `active_device` `null` before the first `remove_background` call).
 
 ## Platform support
 
 | Platform | Status | CPU | GPU | Native runtime |
 | --- | --- | --- | --- | --- |
-| Windows x64 | Verified on hardware | Yes | DirectML | `onnxruntime.dll` + `DirectML.dll` from `tools/install-runtime.ps1` (Windows ML 2.6.93, bundling ONNX Runtime 1.30.1) |
-| macOS Apple Silicon (arm64) | Cross-platform implementation and CI build ready, native hardware validation pending | Yes | CoreML | `libonnxruntime.dylib` from `tools/install-runtime-macos.sh` (ONNX Runtime 1.31.1) |
-| macOS Intel (x86_64) | Runs with a system runtime | Yes | Not available | Homebrew `onnxruntime` selected through `ALPHACUT_ORT` |
-| Linux x64 / arm64 | First-class, with a prebuilt tarball, desktop GUI, CLI, MCP and right-click menus | Yes | NVIDIA CUDA EP via `ALPHACUT_ORT` (CUDA-enabled `libonnxruntime.so`, API 30+) | Bundled MIT ONNX Runtime 1.31.1 CPU (`libonnxruntime.so` + `libonnxruntime_providers_shared.so`), restaged by `tools/install-runtime-linux.sh` |
+| Windows x64 | Verified on hardware | Yes | DirectML | `onnxruntime.dll` + `DirectML.dll` via `tools/install-runtime.ps1` (Windows ML 2.6.93, ONNX Runtime 1.30.1) |
+| macOS Apple Silicon (arm64) | Implementation and CI ready, hardware validation pending | Yes | CoreML | `libonnxruntime.dylib` via `tools/install-runtime-macos.sh` (ONNX Runtime 1.31.1, macOS 14+ / `minos 14.0.0`) |
+| macOS Intel (x86_64) | Runs with system runtime | Yes | Not available | Homebrew `onnxruntime` via `ALPHACUT_ORT` |
+| Linux x64 release / arm64 source build | First-class (`x64` tarball on `ubuntu-latest`, glibc 2.34+, GUI, CLI, MCP, menus) | Yes | NVIDIA CUDA EP via `ALPHACUT_ORT` (API 30+) | Bundled MIT ONNX Runtime 1.31.1 CPU (`libonnxruntime.so` + `libonnxruntime_providers_shared.so`), restaged by `install-runtime-linux.sh` |
 
-- `auto` tries the GPU first and falls back to CPU when the provider cannot initialize; every entrypoint reports the fallback.
-- CoreML runs the graph as an `MLProgram` with the `FastPrediction` specialization strategy, static input shapes and all compute units. Compiled programs are cached in `~/Library/Caches/AlphaCut-maxxing/coreml-cache`, which `ALPHACUT_COREML_CACHE` can move.
-- The pinned macOS NuGet package only ships the `osx-arm64` library. On an Intel Mac run `brew install onnxruntime` and export `ALPHACUT_ORT`, for example `/usr/local/lib/libonnxruntime.dylib`. `/opt/homebrew/lib` and `/usr/local/lib` are searched automatically on macOS.
-- Linux is first-class. The release tarball `alphacut-maxxing-linux-x64.tar.gz` (with its `.sha256`) bundles the MIT-licensed ONNX Runtime 1.31.1 CPU libraries (`libonnxruntime.so` and `libonnxruntime_providers_shared.so`), staged by `tools/install-runtime-linux.sh` and packaged by `tools/package-linux.sh`. The NVIDIA CUDA EP activates when `ALPHACUT_ORT` points at a CUDA-enabled `libonnxruntime.so` exposing API 30 or later, and the system paths `/usr/local/lib` and `/usr/lib` remain fallbacks. `alphacut menu install` (or the desktop app's **Settings**) wires up the desktop launcher and the file-manager right-click entries.
-- Runtime libraries must expose ONNX Runtime API 30 or later.
-- `tools/package-macos.sh` assembles an `AlphaCut-maxxing.app` that targets macOS 14 or later, matching the pinned ONNX Runtime 1.31.1 arm64 dylib (`minos 14.0.0`), with the model under `Contents/Resources/model` and the runtime under `Contents/Frameworks`.
+- `auto` tries the GPU first and falls back to CPU if initialization fails, reporting fallback across every entrypoint. Runtime libraries must expose ONNX Runtime API 30 or later.
+- CoreML runs as `MLProgram` with `FastPrediction` specialization, static input shapes and all compute units, caching compiled graphs locally. The pinned macOS NuGet package ships `osx-arm64` only; on Intel Macs run `brew install onnxruntime` and set `ALPHACUT_ORT` to `/usr/local/lib/libonnxruntime.dylib` if needed.
+- Packaging scripts are `tools/package-windows.ps1`, `tools/package-macos.sh` (macOS 14+ `AlphaCut-maxxing.app`) and `tools/package-linux.sh` (`alphacut-maxxing-linux-x64.tar.gz` + `.sha256`).
 
 ## Quick start
 
 ### Prebuilt releases
 
-Download the archive for your platform from the GitHub Releases page together with its `.sha256` checksum, and unpack it. Each archive carries the executables, the runtime and model setup scripts, and the bundled third-party notices.
+Download the platform archive and its `.sha256` checksum from GitHub Releases and unpack it. Each archive includes the executables, setup scripts and bundled third-party notices.
 
 **Windows (`alphacut-maxxing-win-x64.zip`)**
 
 ```powershell
+Expand-Archive .\alphacut-maxxing-win-x64.zip -DestinationPath .
+cd .\alphacut-maxxing-win-x64
 powershell -ExecutionPolicy Bypass -File .\install-runtime.ps1
-powershell -ExecutionPolicy Bypass -File .\tools\prepare-model.ps1
 .\alphacut-desktop.exe
 ```
 
-`install-runtime.ps1` restores the runtime DLLs beside the executables. `tools\prepare-model.ps1` needs `uv` once and exports `model\ben3-1024.onnx` into the extracted folder. The scripts are invoked with `powershell -ExecutionPolicy Bypass -File` because entries of a downloaded ZIP carry a Zone.Identifier mark and the default execution policy would refuse to run them directly. Then launch `.\alphacut-desktop.exe`, or check the setup with `.\alphacut.exe doctor`.
+`install-runtime.ps1` stages the CPU + DirectML runtime DLLs beside the executables. In the desktop app, click **Download BEN3 model (412 MiB)** or choose/drop images to download and verify `ben3-1024.onnx` automatically via `curl`, or run `.\alphacut.exe download-model` in the CLI with no Python needed. Use `-ExecutionPolicy Bypass` because downloaded ZIP scripts carry a Zone.Identifier mark. Verify with `.\alphacut.exe doctor`.
 
 **macOS (`alphacut-maxxing-macos-arm64.zip`)**
 
 ```bash
-./tools/prepare-model.sh
+unzip alphacut-maxxing-macos-arm64.zip
+cd alphacut-maxxing-macos-arm64
 xattr -dr com.apple.quarantine "AlphaCut-maxxing.app"
 open "AlphaCut-maxxing.app"
 ```
 
-The release ZIP already bundles the MIT-licensed `libonnxruntime.dylib` for Apple Silicon in `AlphaCut-maxxing.app/Contents/Frameworks`, so release downloaders only need `./tools/prepare-model.sh`, which exports the model to `~/Library/Application Support/AlphaCut-maxxing/model/ben3-1024.onnx`. The shipped bundle is ad-hoc signed, so remove the macOS quarantine mark with `xattr -dr com.apple.quarantine "AlphaCut-maxxing.app"` before opening it. Run `./install-runtime-macos.sh` only to reinstall the runtime or to switch to the standalone CLI outside the `.app`; it installs `libonnxruntime.dylib` into `~/Library/Application Support/AlphaCut-maxxing`. Open `AlphaCut-maxxing.app` without modifying the signed bundle.
+The MIT `libonnxruntime.dylib` (Apple Silicon) is already bundled in `AlphaCut-maxxing.app/Contents/Frameworks`, so after `xattr -dr com.apple.quarantine` for the ad-hoc signed bundle, click **Download BEN3 model (412 MiB)** or choose/drop an image to auto-download `ben3-1024.onnx` into `~/Library/Application Support/AlphaCut-maxxing/model/`. Run `./install-runtime-macos.sh` only to reinstall the runtime or use the standalone CLI outside the `.app`.
 
 **Linux (`alphacut-maxxing-linux-x64.tar.gz`)**
 
 ```bash
+sha256sum -c alphacut-maxxing-linux-x64.tar.gz.sha256
 tar -xzf alphacut-maxxing-linux-x64.tar.gz
-./tools/prepare-model.sh
+cd alphacut-maxxing-linux-x64
 ./alphacut-desktop
 ```
 
-The release tarball already bundles the MIT-licensed ONNX Runtime 1.31.1 CPU libraries (`libonnxruntime.so` and `libonnxruntime_providers_shared.so`), so release downloaders only need `./tools/prepare-model.sh`, which exports the model to `${XDG_DATA_HOME:-~/.local/share}/alphacut-maxxing/model/ben3-1024.onnx`. `./tools/install-runtime-linux.sh` re-stages the bundled runtime libraries if you reinstall or move the folder. `./alphacut-desktop` opens the GUI, `./alphacut cut` and `./alphacut doctor` drive and check the CLI, and `./alphacut menu install` adds the `.desktop` launcher plus the GNOME Files (Nautilus) and KDE Dolphin right-click entries.
+The tarball bundles the MIT ONNX Runtime 1.31.1 CPU libraries. With system `curl` installed, click **Download BEN3 model (412 MiB)**, choose or drop images, or run `./alphacut download-model` to fetch and verify `ben3-1024.onnx` into `${XDG_DATA_HOME:-~/.local/share}/alphacut-maxxing/model/`. Use `./install-runtime-linux.sh` to restage the runtime if moved, `./alphacut cut` / `./alphacut doctor` for the CLI, and `./alphacut menu install` for desktop and file-manager menus.
 
-### Windows
+### Build from source
+
+All platforms require Rust 1.92+. `uv` is optional and only needed when re-exporting ONNX weights locally with `tools/prepare-model.*`.
+
+**Windows** (MSVC Build Tools required)
 
 ```powershell
 cargo build --locked --release --target x86_64-pc-windows-msvc
@@ -113,9 +128,7 @@ cargo build --locked --release --target x86_64-pc-windows-msvc
 .\dist\alphacut-maxxing-win-x64\alphacut-desktop.exe
 ```
 
-The build needs Rust 1.92+ and the MSVC Build Tools, and the model export needs `uv` once. In an extracted release folder, `.\install-runtime.ps1` restores the runtime DLLs beside the executables when they are missing.
-
-### macOS
+**macOS** (Xcode Command Line Tools required)
 
 ```bash
 cargo build --locked --release
@@ -125,9 +138,9 @@ cargo build --locked --release
 open dist/alphacut-maxxing-macos/"AlphaCut-maxxing.app"
 ```
 
-The build needs Rust 1.92+ and the Xcode Command Line Tools, and the model export needs `uv` once. Running `./tools/install-runtime-macos.sh` without `--dest` installs `libonnxruntime.dylib` into `~/Library/Application Support/AlphaCut-maxxing` so CLI or bundled installs can load it without modifying a signed `.app`. For CLI-only use without the `.app` bundle, run `target/release/alphacut`.
+Running `./tools/install-runtime-macos.sh` without `--dest` installs `libonnxruntime.dylib` into `~/Library/Application Support/AlphaCut-maxxing` for standalone `target/release/alphacut` or unmodified `.app` runs.
 
-### Linux
+**Linux** (X11/Wayland/Mesa dev packages required for GUI build, display server at runtime)
 
 ```bash
 cargo build --locked --release
@@ -136,26 +149,26 @@ export ALPHACUT_ORT=/path/to/libonnxruntime.so
 ./target/release/alphacut cut photo.jpg
 ```
 
-Installing `libonnxruntime.so` under `/usr/local/lib` removes the need for `ALPHACUT_ORT`. `tools/install-runtime-linux.sh` stages the same MIT-licensed ONNX Runtime 1.31.1 CPU libraries (`libonnxruntime.so` and `libonnxruntime_providers_shared.so`) that the release tarball bundles, and a CUDA-enabled runtime (API 30 or later) selected through `ALPHACUT_ORT` unlocks the NVIDIA CUDA EP. `./target/release/alphacut-desktop` opens the GUI, which needs the X11/Wayland/Mesa dev stack at build time and a display server at runtime.
+Run `./tools/install-runtime-linux.sh` to stage the MIT CPU runtime, or point `ALPHACUT_ORT` at a CUDA-enabled `libonnxruntime.so` (API 30+) to enable the NVIDIA CUDA EP. Launch the GUI with `./target/release/alphacut-desktop`.
 
-## Model preparation and export
+## Model preparation and resolution order
 
-`tools/prepare-model.ps1` (Windows) and `tools/prepare-model.sh` (macOS/Linux) produce the ONNX graph the engine loads. They download the pinned [BEN3 safetensors checkpoint](https://huggingface.co/StudioYebisu-ship-it/BEN3-safetensors-ComfyUI/tree/daa332318560b94800483f8670cbaf0c5dd1c4e9) and the pinned [ComfyUI-BEN3](https://github.com/yebisu0529-ship-it/ComfyUI-BEN3/tree/cfce04a13e61694af02745df5314a39ccf09498f) `ben3_runtime.py`, verify both SHA-256 checksums, create a uv-managed Python 3.13 environment with pinned export dependencies, and run `tools/export_ben3.py`, writing `dist/model/ben3-1024.onnx` by default. `--size 512|768|1024` selects the fixed input size, and `--weights`, `--reference` and `--output` reuse local files instead of the pinned downloads.
+By default, `alphacut download-model`, `alphacut cut` (unless `--no-download`) and `alphacut-desktop` (on Download button click or first batch) download the prebuilt selected-head `ben3-1024.onnx` (`431,652,737` bytes) unauthenticated via system `curl` from [AlphaCut-maxxing-ONNX](https://huggingface.co/StudioYebisu-ship-it/AlphaCut-maxxing-ONNX) at a pinned commit, verify its SHA-256 checksum, save without clobbering to `<user_data>/model/ben3-1024.onnx`, and stage both MIT (`BEN3-MIT.txt`) and Meta DINOv3 (`DINOv3.md`) license notices beside it.
 
-By default the exporter applies the selected-mask-head optimization, an approach taken from [ben3-mlx](https://github.com/kikutadev/ben3-mlx/tree/6788e4467a33e3d2dd15512c48c124e13c886830). The classifier's winning mask head is found with ArgMax and the graph is rewritten to Gather only that head's convolution weights before the final spatial and pointwise convolutions, so the two unused heads never execute. Pass `--all-mask-heads` (`-AllMaskHeads`) to export the original three-head graph for comparison.
+To reproduce or customize the ONNX export from source instead, `tools/prepare-model.ps1` (Windows) and `tools/prepare-model.sh` (macOS/Linux) download the pinned [BEN3 safetensors checkpoint](https://huggingface.co/StudioYebisu-ship-it/BEN3-safetensors-ComfyUI/tree/daa332318560b94800483f8670cbaf0c5dd1c4e9) and [ComfyUI-BEN3](https://github.com/yebisu0529-ship-it/ComfyUI-BEN3/tree/cfce04a13e61694af02745df5314a39ccf09498f) `ben3_runtime.py`, verify both SHA-256 checksums, create a uv-managed Python 3.13 environment with pinned dependencies, and run `tools/export_ben3.py` to write `dist/model/ben3-1024.onnx` by default. Use `--size 512|768|1024` for input size and `--weights`, `--reference` and `--output` for local files; because automatic discovery looks for `ben3-1024.onnx`, pass `--model`, set `ALPHACUT_MODEL`, or select the file in Settings when using custom 512px or 768px exports.
 
-The Rust engine handles the rest of the pipeline. It resizes input with Lanczos4 to the fixed size, normalizes with ImageNet mean/std, runs fixed-size inference, upscales the predicted alpha bilinearly back to the source resolution, and composes soft alpha where the input's existing alpha channel is multiplied by the predicted mask. Fully transparent pixels (`alpha == 0`) have their RGB channels zeroed, so removed background content is not retained and outputs stay compact, while the source's ICC color profile is preserved. Outputs are written atomically, so a partial PNG can never replace a file.
+By default the exporter applies the selected-mask-head optimization from [ben3-mlx](https://github.com/kikutadev/ben3-mlx/tree/6788e4467a33e3d2dd15512c48c124e13c886830) (ArgMax + Gather so unused mask heads never run; pass `--all-mask-heads` / `-AllMaskHeads` for the original three-head graph). The Rust pipeline resizes with Lanczos4, normalizes with ImageNet mean/std, runs inference, bilinearly upscales the mask, multiplies existing alpha, zeroes RGB on fully transparent pixels (`alpha == 0`), preserves the source ICC profile, and writes the PNG atomically.
 
-Resolution order for the model and the runtime (first match wins):
+Resolution order (first match wins):
 
-- The `--model` / `--ort` flags and the desktop **Settings** picker win first, then the `ALPHACUT_MODEL`, `ALPHACUT_ORT` and `ALPHACUT_COREML_CACHE` environment variables. The legacy `BEN3_MODEL`, `BEN3_ORT` and `BEN3_COREML_CACHE` spellings remain supported as fallbacks when the `ALPHACUT_*` variables are unset.
-- Model fallback paths are `model/ben3-1024.onnx` beside the executable, `Contents/Resources/model` inside the macOS `.app` bundle, then the `model/ben3-1024.onnx` subdirectory of the per-user data folder (`%LOCALAPPDATA%\AlphaCut-maxxing\model\ben3-1024.onnx` on Windows, `~/Library/Application Support/AlphaCut-maxxing/model/ben3-1024.onnx` on macOS, `${XDG_DATA_HOME:-~/.local/share}/alphacut-maxxing/model/ben3-1024.onnx` on Linux).
-- Runtime fallback paths start at the directory beside the executable. On macOS the search continues through `Contents/Frameworks` inside the `.app`, `/opt/homebrew/lib`, `/usr/local/lib` and `~/Library/Application Support/AlphaCut-maxxing`. On Linux it goes through `${XDG_DATA_HOME:-~/.local/share}/alphacut-maxxing`, `/usr/local/lib`, `/usr/lib`, `/usr/lib/x86_64-linux-gnu`, `/usr/lib/aarch64-linux-gnu` and `/usr/lib64`.
-- Per-user data folders follow the new naming, `%LOCALAPPDATA%\AlphaCut-maxxing` on Windows, `~/Library/Application Support/AlphaCut-maxxing` on macOS and `${XDG_DATA_HOME:-~/.local/share}/alphacut-maxxing` on Linux, with the legacy `BEN3 Cutout` / `ben3-cutout` folders still honored as fallbacks. Runtime caches live in `~/Library/Caches/AlphaCut-maxxing/coreml-cache` on macOS and `${XDG_CACHE_HOME:-~/.cache}/alphacut-maxxing/runtime-cache` on Linux.
+- **Explicit overrides** take priority (`--model` / `--ort` flags or desktop **Settings**), followed by `ALPHACUT_MODEL`, `ALPHACUT_ORT` and `ALPHACUT_COREML_CACHE`. Legacy `BEN3_MODEL`, `BEN3_ORT` and `BEN3_COREML_CACHE` remain supported as fallbacks when `ALPHACUT_*` variables are unset.
+- **Model fallbacks** check `model/ben3-1024.onnx` beside the executable, `Contents/Resources/model` inside the macOS `.app`, then `model/ben3-1024.onnx` in the per-user data folder.
+- **Runtime fallbacks** check beside the executable, then on macOS `Contents/Frameworks` inside `.app`, `/opt/homebrew/lib`, `/usr/local/lib` and `~/Library/Application Support/AlphaCut-maxxing`, and on Linux `${XDG_DATA_HOME:-~/.local/share}/alphacut-maxxing`, `/usr/local/lib`, `/usr/lib`, `/usr/lib/x86_64-linux-gnu`, `/usr/lib/aarch64-linux-gnu` and `/usr/lib64`.
+- **Per-user folders** use `%LOCALAPPDATA%\AlphaCut-maxxing` (Windows), `~/Library/Application Support/AlphaCut-maxxing` (macOS) and `${XDG_DATA_HOME:-~/.local/share}/alphacut-maxxing` (Linux), honoring legacy `BEN3 Cutout` / `ben3-cutout` folders as fallbacks. Caches live in `~/Library/Caches/AlphaCut-maxxing/coreml-cache` (macOS) and `${XDG_CACHE_HOME:-~/.cache}/alphacut-maxxing/runtime-cache` (Linux).
 
 ## MCP client configuration
 
-Point your MCP client at the CLI's absolute path with `mcp` as the argument.
+Point your MCP client at the CLI's absolute path with `["mcp"]` (Windows):
 
 ```json
 {
@@ -168,7 +181,7 @@ Point your MCP client at the CLI's absolute path with `mcp` as the argument.
 }
 ```
 
-macOS `.app` installs use the binary inside the bundle.
+macOS `.app`:
 
 ```json
 {
@@ -181,11 +194,11 @@ macOS `.app` installs use the binary inside the bundle.
 }
 ```
 
-Both `remove_background` and `get_engine_status` are then available to the client. For a local call, ask the client to remove the background from a file such as `C:\Photos\portrait.jpg` or `/Users/you/Photos/portrait.jpg`. It can write the PNG beside the input, or name a new `.png` path with `output` to write elsewhere.
+Both `remove_background` and `get_engine_status` are exposed. Pass absolute paths (e.g., `C:\Photos\portrait.jpg` or `/Users/you/Photos/portrait.jpg`); omit `output` to save beside the input or supply a new `.png` path.
 
 ## Numerical parity
 
-`tools/check_parity.py` compares the Rust engine against the ComfyUI-BEN3 FP32 baseline, which runs the pinned reference implementation in PyTorch FP32 on CPU next to the exported `selected-head` graph. Results on the three reference images:
+`tools/check_parity.py` compares the Rust engine (`selected-head` graph) against the pinned ComfyUI-BEN3 PyTorch FP32 CPU baseline:
 
 | Image | Size (px) | Alpha MAE (8-bit) | Max diff (8-bit) | IoU vs ComfyUI | GPU vs CPU IoU |
 | --- | --- | --- | --- | --- | --- |
@@ -193,18 +206,23 @@ Both `remove_background` and `get_engine_status` are then available to the clien
 | `messi.jpg` | 548x342 | 0.0243 | 37 | 0.999244 | 1.000000 |
 | `illustration.png` | 540x811 | 0.0130 | 12 | 0.999920 | 1.000000 |
 
-IoU is the mask agreement at the half-alpha threshold. The GPU rows used DirectML on Windows, and the DirectML and CPU outputs stay within one 8-bit alpha step of each other on every sample.
+IoU is measured at the 0.5 alpha threshold. GPU numbers used Windows DirectML; DirectML and CPU stay within one 8-bit alpha step on every sample.
 
 ## Flect integration
 
-The [Flect integration](integrations/flect/README.md) patches a build of [Flect](https://github.com/Ko7ayuki/Flect/tree/9caf61b33995360e9e7b790532f7ddd7ca408bbb) pinned at `9caf61b33995360e9e7b790532f7ddd7ca408bbb` so its AI background-removal action calls AlphaCut-maxxing. Flect keeps its Explorer command, progress UI, cancellation and output naming. The patched build invokes `alphacut flect --manifest <file>`, where the manifest is a JSON list of input/output pairs. The CLI runs the batch in a single inference session and answers with one JSON line per file. Point the patched Flect at the CLI with the `FLECT_BEN3_EXE` environment variable.
+[integrations/flect/README.md](integrations/flect/README.md) patches [Flect](https://github.com/Ko7ayuki/Flect/tree/9caf61b33995360e9e7b790532f7ddd7ca408bbb) (`9caf61b33995360e9e7b790532f7ddd7ca408bbb`) so its AI background-removal action invokes `alphacut flect --manifest <file>` (a JSON list of input/output pairs processed in one session, returning one JSON line per file) while keeping Flect's Explorer menu, progress UI, cancellation and naming. Set `FLECT_BEN3_EXE` to point to `alphacut.exe`.
 
 ## Upstream and licensing
 
-- [PramaLLC/BEN3](https://github.com/PramaLLC/BEN3/tree/852e1a702beec9ab1d2fed2f09c9e36899f14c4e) provides the public multi-hypothesis generator. The commercial fusion network is proprietary.
-- [ComfyUI-BEN3](https://github.com/yebisu0529-ship-it/ComfyUI-BEN3/tree/cfce04a13e61694af02745df5314a39ccf09498f) supplies the reference implementation and numerical baseline.
-- [Studio Yebisu BEN3 safetensors](https://huggingface.co/StudioYebisu-ship-it/BEN3-safetensors-ComfyUI/tree/daa332318560b94800483f8670cbaf0c5dd1c4e9) supplies the verified checkpoint.
-- [ben3-mlx](https://github.com/kikutadev/ben3-mlx/tree/6788e4467a33e3d2dd15512c48c124e13c886830) informed the selected-mask-head graph optimization.
-- [Flect](https://github.com/Ko7ayuki/Flect/tree/9caf61b33995360e9e7b790532f7ddd7ca408bbb) provides the Explorer integration point and batch contract.
+- [PramaLLC/BEN3](https://github.com/PramaLLC/BEN3/tree/852e1a702beec9ab1d2fed2f09c9e36899f14c4e) public multi-hypothesis generator (commercial fusion network is proprietary).
+- [ComfyUI-BEN3](https://github.com/yebisu0529-ship-it/ComfyUI-BEN3/tree/cfce04a13e61694af02745df5314a39ccf09498f) reference implementation and numerical baseline.
+- [Studio Yebisu BEN3 safetensors](https://huggingface.co/StudioYebisu-ship-it/BEN3-safetensors-ComfyUI/tree/daa332318560b94800483f8670cbaf0c5dd1c4e9) verified checkpoint.
+- [AlphaCut-maxxing-ONNX](https://huggingface.co/StudioYebisu-ship-it/AlphaCut-maxxing-ONNX) prebuilt selected-head `ben3-1024.onnx` auto-download mirror.
+- [ben3-mlx](https://github.com/kikutadev/ben3-mlx/tree/6788e4467a33e3d2dd15512c48c124e13c886830) selected-mask-head graph optimization.
+- [Flect](https://github.com/Ko7ayuki/Flect/tree/9caf61b33995360e9e7b790532f7ddd7ca408bbb) Explorer integration point and batch contract.
 
-The application source is [MIT](LICENSE). DINOv3 carries its own separate license ([licenses/DINOv3.md](licenses/DINOv3.md)), distinct from this repository's MIT terms, so keep the [BEN3 notices](licenses/BEN3-MIT.txt) and the DINOv3 license file with distributed model files and their ONNX derivatives. [Flect's Apache 2.0 license](licenses/Flect-Apache-2.0.txt) goes with the Flect patch. Microsoft supplies and licenses the Windows ML runtime separately, and Windows bundles built with `tools/package-windows.ps1 -WithRuntime` redistribute it under Microsoft's separate redistributable terms, so keep `Windows-ML-LICENSE.txt` and `Windows-ML-ThirdPartyNotices.txt` with any bundle that ships the runtime. The macOS runtime installer stages `ONNXRuntime-LICENSE.txt` and `ONNXRuntime-ThirdPartyNotices.txt`, which also stay with any bundle that ships a runtime. All release packages also ship a consolidated attribution document, [licenses/THIRD-PARTY-NOTICES.md](licenses/THIRD-PARTY-NOTICES.md), covering the embedded fonts, the direct Rust crates and the model, integration and runtime notice files.
+Licensing and redistribution notices:
+
+- **Code and patches** are [MIT](LICENSE) for this repository and [Apache 2.0](licenses/Flect-Apache-2.0.txt) for the Flect patch.
+- **BEN3 / DINOv3 models** require [licenses/BEN3-MIT.txt](licenses/BEN3-MIT.txt) and the separate DINOv3 license ([licenses/DINOv3.md](licenses/DINOv3.md)) with distributed weights and ONNX derivatives.
+- **Runtimes and notices** require `Windows-ML-LICENSE.txt` and `Windows-ML-ThirdPartyNotices.txt` under Microsoft's separate redistributable terms (`tools/package-windows.ps1 -WithRuntime`), `ONNXRuntime-LICENSE.txt` and `ONNXRuntime-ThirdPartyNotices.txt` from the macOS/Linux runtime installers, and [licenses/THIRD-PARTY-NOTICES.md](licenses/THIRD-PARTY-NOTICES.md) (bundled in every release archive covering embedded fonts, direct Rust crates, model, integration and runtime notices).

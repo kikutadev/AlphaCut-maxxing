@@ -144,6 +144,9 @@ cp "$REPO_ROOT/assets/icon-256.png" "$ASSETS_DIR/icon-256.png"
 cp "$REPO_ROOT/README.md" "$REPO_ROOT/README.ja.md" "$STAGING/"
 cp "$REPO_ROOT/LICENSE" "$STAGING/LICENSE"
 cp "$REPO_ROOT/licenses/THIRD-PARTY-NOTICES.md" "$LICENSES_DIR/THIRD-PARTY-NOTICES.md"
+cp "$REPO_ROOT/licenses/BEN3-MIT.txt" "$LICENSES_DIR/BEN3-MIT.txt"
+cp "$REPO_ROOT/licenses/DINOv3.md" "$LICENSES_DIR/DINOv3.md"
+cp -R "$REPO_ROOT/licenses/fonts" "$LICENSES_DIR/fonts"
 # The model documentation travels with the model directory so an extracted
 # package can verify what ben3-1024.onnx was prepared from.
 cp "$REPO_ROOT/licenses/BEN3-MIT.txt" "$MODEL_DIR/BEN3-MIT.txt"

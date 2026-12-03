@@ -18,3 +18,6 @@ pub use model_download::{
     download_default_model_with_options, has_custom_model_override, sha256_file_hex,
     verify_expected_model_file,
 };
+
+#[cfg(all(feature = "mlx", target_os = "macos", target_arch = "aarch64"))]
+pub mod mlx_backend;

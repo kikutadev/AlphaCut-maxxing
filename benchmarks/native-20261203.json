@@ -1,0 +1,143 @@
+{
+  "scope": "same Rust pre/postprocessing, 1024px, 1 initial + warm repetitions per image, strength=0, flip disabled; warm median excludes first per image",
+  "repeats_per_image": 2,
+  "machine": "Apple M1 Max",
+  "inputs": [
+    {
+      "name": "person.png",
+      "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6",
+      "dimensions": [
+        1280,
+        720
+      ]
+    },
+    {
+      "name": "cat.png",
+      "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0",
+      "dimensions": [
+        1280,
+        720
+      ]
+    }
+  ],
+  "engines": {
+    "coreml": {
+      "wall_seconds": 37.59827766707167,
+      "timings_ms": [
+        2371,
+        2016,
+        1865,
+        1991
+      ],
+      "warm_median_ms": 2003.5,
+      "devices": [
+        "coreml"
+      ],
+      "fallbacks": [],
+      "max_rss_bytes": 5378457600,
+      "peak_footprint_bytes": 7596692856,
+      "load_ms": null
+    },
+    "cpu": {
+      "wall_seconds": 27.07195550017059,
+      "timings_ms": [
+        6794,
+        6719,
+        6695,
+        6441
+      ],
+      "warm_median_ms": 6580.0,
+      "devices": [
+        "cpu"
+      ],
+      "fallbacks": [],
+      "max_rss_bytes": 4445995008,
+      "peak_footprint_bytes": 4415229984,
+      "load_ms": null
+    },
+    "mlx-fp32": {
+      "wall_seconds": 2.090610458049923,
+      "timings_ms": [
+        534,
+        496,
+        489,
+        487
+      ],
+      "warm_median_ms": 491.5,
+      "devices": [
+        "mlx"
+      ],
+      "fallbacks": [],
+      "max_rss_bytes": 561020928,
+      "peak_footprint_bytes": 8591985136,
+      "load_ms": 44
+    },
+    "mlx-fp16": {
+      "wall_seconds": 1.5875320420600474,
+      "timings_ms": [
+        410,
+        368,
+        364,
+        361
+      ],
+      "warm_median_ms": 364.5,
+      "devices": [
+        "mlx"
+      ],
+      "fallbacks": [],
+      "max_rss_bytes": 304349184,
+      "peak_footprint_bytes": 4614965000,
+      "load_ms": 43
+    }
+  },
+  "quality": [
+    {
+      "image": "person.png",
+      "engine": "coreml",
+      "reference": "cpu",
+      "alpha_mae": 1.702069596376532e-08,
+      "alpha_max": 0.003921568393707275,
+      "mask_iou": 1.0
+    },
+    {
+      "image": "cat.png",
+      "engine": "coreml",
+      "reference": "cpu",
+      "alpha_mae": 4.25517399094133e-08,
+      "alpha_max": 0.003921568393707275,
+      "mask_iou": 1.0
+    },
+    {
+      "image": "person.png",
+      "engine": "mlx-fp32",
+      "reference": "cpu",
+      "alpha_mae": 1.702069596376532e-08,
+      "alpha_max": 0.003921568393707275,
+      "mask_iou": 1.0
+    },
+    {
+      "image": "cat.png",
+      "engine": "mlx-fp32",
+      "reference": "cpu",
+      "alpha_mae": 3.404139192753064e-08,
+      "alpha_max": 0.003921568393707275,
+      "mask_iou": 1.0
+    },
+    {
+      "image": "person.png",
+      "engine": "mlx-fp16",
+      "reference": "cpu",
+      "alpha_mae": 2.161202792194672e-05,
+      "alpha_max": 0.019607841968536377,
+      "mask_iou": 0.9999596163553761
+    },
+    {
+      "image": "cat.png",
+      "engine": "mlx-fp16",
+      "reference": "cpu",
+      "alpha_mae": 2.6582074497127905e-05,
+      "alpha_max": 0.03529411554336548,
+      "mask_iou": 0.9999238458640288
+    }
+  ]
+}

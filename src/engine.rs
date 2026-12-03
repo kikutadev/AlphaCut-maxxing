@@ -564,16 +564,28 @@ fn legacy_user_data_dir() -> Result<PathBuf> {
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn build_coreml_provider(cache_dir: Option<&Path>) -> ort::ep::ExecutionProviderDispatch {
+fn build_coreml_provider(cache_dir: Option<&Path>) -> Result<ort::ep::ExecutionProviderDispatch> {
+    use ort::ep::coreml::ComputeUnits;
+    // Explicit diagnostic override; leave the released default unchanged.
+    let units = match env::var("ALPHACUT_COREML_COMPUTE_UNITS").as_deref() {
+        Ok("all") | Err(env::VarError::NotPresent) => ComputeUnits::All,
+        Ok("cpu-gpu") => ComputeUnits::CPUAndGPU,
+        Ok("cpu-ane") => ComputeUnits::CPUAndNeuralEngine,
+        Ok("cpu") => ComputeUnits::CPUOnly,
+        _ => bail!("ALPHACUT_COREML_COMPUTE_UNITS must be all, cpu-gpu, cpu-ane or cpu"),
+    };
     let mut provider = ort::ep::CoreML::default()
         .with_model_format(ort::ep::coreml::ModelFormat::MLProgram)
-        .with_compute_units(ort::ep::coreml::ComputeUnits::All)
+        .with_compute_units(units)
         .with_specialization_strategy(ort::ep::coreml::SpecializationStrategy::FastPrediction)
         .with_static_input_shapes(true);
     if let Some(dir) = cache_dir {
         provider = provider.with_model_cache_dir(dir.to_string_lossy());
     }
-    provider.build().error_on_failure()
+    if env::var("ALPHACUT_COREML_PLAN").as_deref() == Ok("1") {
+        provider = provider.with_profile_compute_plan(true);
+    }
+    Ok(provider.build().error_on_failure())
 }
 
 /// Builds the CUDA execution provider, optionally pinned to one GPU device index.
@@ -645,6 +657,16 @@ fn open_session(
             GraphOptimizationLevel::All
         })
         .map_err(ort::Error::<()>::from)?;
+    #[cfg(target_os = "macos")]
+    if gpu && env::var("ALPHACUT_COREML_PLAN").as_deref() == Ok("1") {
+        builder = builder
+            .with_log_level(ort::logging::LogLevel::Info)
+            .map_err(ort::Error::<()>::from)?
+            .with_logger(std::sync::Arc::new(|level, _, _, location, message| {
+                eprintln!("{level:?} {location}: {message}");
+            }))
+            .map_err(ort::Error::<()>::from)?;
+    }
     if !gpu {
         // ort documents MaxEfficiency as the default device policy, which on
         // macOS registers the CoreML EP; keep CPU sessions on the CPU EP.
@@ -682,7 +704,7 @@ fn open_session(
         #[cfg(target_os = "macos")]
         {
             builder = builder
-                .with_execution_providers([build_coreml_provider(coreml_cache_dir().as_deref())])
+                .with_execution_providers([build_coreml_provider(coreml_cache_dir().as_deref())?])
                 .map_err(ort::Error::<()>::from)?;
         }
         #[cfg(target_os = "linux")]

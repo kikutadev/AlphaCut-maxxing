@@ -1,0 +1,1563 @@
+{
+  "scope": "Integrated Rust CLI, original image decode through PNG encoding, 1024px fixed grid, strength 0, no flip; 2 local generated video frames, 3 repeats per image; per-image first excluded from warm median. ORT profiles separately captured on person frame (one inference, profiling enabled). Sequential processes on same Mac, not randomized or isolated from other workloads. Existing CoreML compiled model cache reused. MLComputePlan describes preferred devices, not hardware counters. Unreported ops are not attributed to any hardware.",
+  "machine": "M1 Max 32 GB",
+  "macos": "27.2",
+  "ort_version": "1.31.1",
+  "mlx_rs_version": "0.34.0",
+  "onnx_sha256": "015cdaa68d4c49b190b8fa8746a10f49229f5ea4b2e6eea539b42bd79d9ee9f6",
+  "ort_sha256": "76e227d6c7c077026797be9a9efe6705da630cbabef88936fdd5ab94b0ebc32b",
+  "weights_sha256": {
+    "fp32": "cbb006febe7f97f0aa2e453e47778d919f5b0622e5d8d82548ef476ba49c88e7",
+    "fp16": "8fc585df512594fd77fec66cc26b814c462004bdf0aa268554991fa1c4371214"
+  },
+  "upstream": "17ecddb",
+  "base_commit": "a91c1ace671d622a3a8358e742e2e56279fe9870",
+  "cases": {
+    "cpu": {
+      "case": "cpu",
+      "machine": "Apple M1 Max",
+      "repeats": 3,
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6",
+          "dimensions": [
+            1280,
+            720
+          ]
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0",
+          "dimensions": [
+            1280,
+            720
+          ]
+        }
+      ],
+      "timings_ms": [
+        7496,
+        7384,
+        7298,
+        7650,
+        7214,
+        6945
+      ],
+      "warm_median_ms": 7256.0,
+      "wall_seconds": 45.015615249983966,
+      "non_cut_wall_ms": 1028.6152499839664,
+      "peak_footprint_bytes": 4417015840,
+      "max_rss_bytes": 4318773248,
+      "devices": [
+        "cpu"
+      ],
+      "quality_vs_cpu": []
+    },
+    "all": {
+      "case": "all",
+      "machine": "Apple M1 Max",
+      "repeats": 3,
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6",
+          "dimensions": [
+            1280,
+            720
+          ]
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0",
+          "dimensions": [
+            1280,
+            720
+          ]
+        }
+      ],
+      "timings_ms": [
+        3949,
+        1570,
+        1451,
+        1398,
+        1397,
+        1377
+      ],
+      "warm_median_ms": 1424.0,
+      "wall_seconds": 41.02548266714439,
+      "non_cut_wall_ms": 29883.482667144388,
+      "peak_footprint_bytes": 7639635464,
+      "max_rss_bytes": 5388648448,
+      "devices": [
+        "coreml"
+      ],
+      "quality_vs_cpu": [
+        {
+          "image": "person.png",
+          "mae": 1.702069596376532e-08,
+          "max_error": 0.003921568393707275,
+          "iou": 1.0
+        },
+        {
+          "image": "cat.png",
+          "mae": 4.25517399094133e-08,
+          "max_error": 0.003921568393707275,
+          "iou": 1.0
+        }
+      ],
+      "ort_profile": {
+        "CoreMLExecutionProvider": {
+          "events": 15,
+          "duration_us": 1559102,
+          "ops": {
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_0": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_1": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_2": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_3": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_4": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_5": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_6": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_7": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_8": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_9": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_10": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_11": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_12": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_13": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_14": 1
+          }
+        },
+        "CPUExecutionProvider": {
+          "events": 29,
+          "duration_us": 167789,
+          "ops": {
+            "Neg": 22,
+            "Flatten": 1,
+            "Gather": 2,
+            "Reshape": 2,
+            "Conv": 2
+          }
+        }
+      },
+      "profile_node_count": 44,
+      "plan_log_lines": 867,
+      "ort_graph_partition": {
+        "coreml_partitions": 15,
+        "graph_nodes": 692,
+        "coreml_supported_nodes": 663
+      }
+    },
+    "cpu-gpu": {
+      "case": "cpu-gpu",
+      "machine": "Apple M1 Max",
+      "repeats": 3,
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6",
+          "dimensions": [
+            1280,
+            720
+          ]
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0",
+          "dimensions": [
+            1280,
+            720
+          ]
+        }
+      ],
+      "timings_ms": [
+        1941,
+        1468,
+        1387,
+        2152,
+        2319,
+        1643
+      ],
+      "warm_median_ms": 1555.5,
+      "wall_seconds": 86.4236837499775,
+      "non_cut_wall_ms": 75513.6837499775,
+      "peak_footprint_bytes": 7599937080,
+      "max_rss_bytes": 5435523072,
+      "devices": [
+        "coreml"
+      ],
+      "quality_vs_cpu": [
+        {
+          "image": "person.png",
+          "mae": 1.702069596376532e-08,
+          "max_error": 0.003921568393707275,
+          "iou": 1.0
+        },
+        {
+          "image": "cat.png",
+          "mae": 4.25517399094133e-08,
+          "max_error": 0.003921568393707275,
+          "iou": 1.0
+        }
+      ],
+      "ort_profile": {
+        "CoreMLExecutionProvider": {
+          "events": 15,
+          "duration_us": 1683134,
+          "ops": {
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_0": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_1": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_2": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_3": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_4": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_5": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_6": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_7": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_8": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_9": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_10": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_11": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_12": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_13": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_14": 1
+          }
+        },
+        "CPUExecutionProvider": {
+          "events": 29,
+          "duration_us": 198623,
+          "ops": {
+            "Neg": 22,
+            "Flatten": 1,
+            "Gather": 2,
+            "Reshape": 2,
+            "Conv": 2
+          }
+        }
+      },
+      "profile_node_count": 44,
+      "plan_log_lines": 867,
+      "ort_graph_partition": {
+        "coreml_partitions": 15,
+        "graph_nodes": 692,
+        "coreml_supported_nodes": 663
+      }
+    },
+    "cpu-ane": {
+      "case": "cpu-ane",
+      "machine": "Apple M1 Max",
+      "repeats": 3,
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6",
+          "dimensions": [
+            1280,
+            720
+          ]
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0",
+          "dimensions": [
+            1280,
+            720
+          ]
+        }
+      ],
+      "timings_ms": [
+        5946,
+        4409,
+        4063,
+        4063,
+        4002,
+        4001
+      ],
+      "warm_median_ms": 4032.5,
+      "wall_seconds": 56.90791333280504,
+      "non_cut_wall_ms": 30423.913332805037,
+      "peak_footprint_bytes": 3967920280,
+      "max_rss_bytes": 13054099456,
+      "devices": [
+        "coreml"
+      ],
+      "quality_vs_cpu": [
+        {
+          "image": "person.png",
+          "mae": 2.127586995470665e-08,
+          "max_error": 0.003921568393707275,
+          "iou": 1.0
+        },
+        {
+          "image": "cat.png",
+          "mae": 4.680691390035463e-08,
+          "max_error": 0.003921568393707275,
+          "iou": 1.0
+        }
+      ],
+      "ort_profile": {
+        "CoreMLExecutionProvider": {
+          "events": 15,
+          "duration_us": 4914293,
+          "ops": {
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_0": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_1": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_2": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_3": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_4": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_5": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_6": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_7": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_8": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_9": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_10": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_11": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_12": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_13": 1,
+            "10f30e055138a0a68092224dbca74ac5_CoreML_16886079045502681061_14": 1
+          }
+        },
+        "CPUExecutionProvider": {
+          "events": 29,
+          "duration_us": 174261,
+          "ops": {
+            "Neg": 22,
+            "Flatten": 1,
+            "Gather": 2,
+            "Reshape": 2,
+            "Conv": 2
+          }
+        }
+      },
+      "profile_node_count": 44,
+      "plan_log_lines": 867,
+      "ort_graph_partition": {
+        "coreml_partitions": 15,
+        "graph_nodes": 692,
+        "coreml_supported_nodes": 663
+      }
+    },
+    "mlx-fp32": {
+      "case": "mlx-fp32",
+      "machine": "Apple M1 Max",
+      "repeats": 3,
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6",
+          "dimensions": [
+            1280,
+            720
+          ]
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0",
+          "dimensions": [
+            1280,
+            720
+          ]
+        }
+      ],
+      "timings_ms": [
+        859,
+        513,
+        513,
+        521,
+        512,
+        513
+      ],
+      "warm_median_ms": 513.0,
+      "wall_seconds": 3.5614658747799695,
+      "non_cut_wall_ms": 130.46587477996945,
+      "peak_footprint_bytes": 8601995688,
+      "max_rss_bytes": 608681984,
+      "devices": [
+        "mlx"
+      ],
+      "quality_vs_cpu": [
+        {
+          "image": "person.png",
+          "mae": 1.702069596376532e-08,
+          "max_error": 0.003921568393707275,
+          "iou": 1.0
+        },
+        {
+          "image": "cat.png",
+          "mae": 3.404139192753064e-08,
+          "max_error": 0.003921568393707275,
+          "iou": 1.0
+        }
+      ]
+    },
+    "mlx-fp16": {
+      "case": "mlx-fp16",
+      "machine": "Apple M1 Max",
+      "repeats": 3,
+      "inputs": [
+        {
+          "name": "person.png",
+          "sha256": "afb16aa04a54b0be6e770c4987c4f1f6ab546ac1b21f5427a84b1f37e09d98e6",
+          "dimensions": [
+            1280,
+            720
+          ]
+        },
+        {
+          "name": "cat.png",
+          "sha256": "b2b0f457c3efa90e608230eb7847093e46066d06a6cb52c8d3d463620303fda0",
+          "dimensions": [
+            1280,
+            720
+          ]
+        }
+      ],
+      "timings_ms": [
+        425,
+        385,
+        384,
+        384,
+        378,
+        379
+      ],
+      "warm_median_ms": 381.5,
+      "wall_seconds": 2.4377383328974247,
+      "non_cut_wall_ms": 102.7383328974247,
+      "peak_footprint_bytes": 4626908816,
+      "max_rss_bytes": 318406656,
+      "devices": [
+        "mlx"
+      ],
+      "quality_vs_cpu": [
+        {
+          "image": "person.png",
+          "mae": 2.161202792194672e-05,
+          "max_error": 0.019607841968536377,
+          "iou": 0.9999596163553761
+        },
+        {
+          "image": "cat.png",
+          "mae": 2.6582074497127905e-05,
+          "max_error": 0.03529411554336548,
+          "iou": 0.9999238458640288
+        }
+      ]
+    }
+  },
+  "compute_plans": {
+    "all": {
+      "counts": {
+        "GPU": 647,
+        "unreported": 1335,
+        "CPU": 22
+      },
+      "partitions": [
+        {
+          "estimated_cost_weight": {
+            "GPU": 1.0000000000000004
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.concat": 1,
+              "ios18.conv": 1,
+              "ios18.layer_norm": 1,
+              "ios18.linear": 2,
+              "ios18.matmul": 1,
+              "ios18.mul": 2,
+              "ios18.reshape": 6,
+              "ios18.slice_by_index": 8,
+              "ios18.transpose": 5
+            }
+          },
+          "partition": "0_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 27,
+            "unreported": 73
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 1.0000000000000002
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "10_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 52,
+            "unreported": 94
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 0.05668416664923721,
+            "GPU": 0.9433158333507627
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios16.resize_bilinear": 4,
+              "ios18.relu": 1
+            },
+            "GPU": {
+              "ios16.reduce_mean": 1,
+              "ios16.upsample_bilinear": 1,
+              "ios18.add": 11,
+              "ios18.concat": 4,
+              "ios18.conv": 17,
+              "ios18.conv_transpose": 1,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 1,
+              "ios18.linear": 3,
+              "ios18.matmul": 2,
+              "ios18.mul": 5,
+              "ios18.relu": 9,
+              "ios18.reshape": 7,
+              "ios18.slice_by_index": 1,
+              "ios18.softmax": 1,
+              "ios18.transpose": 3
+            }
+          },
+          "partition": "11_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 5,
+            "GPU": 68,
+            "unreported": 183
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1.0000000000000002
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.gather": 3,
+              "ios18.linear": 2,
+              "ios18.reduce_argmax": 1,
+              "ios18.relu": 1,
+              "ios18.reshape": 5,
+              "ios18.squeeze": 3
+            }
+          },
+          "partition": "12_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 15,
+            "unreported": 23
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.relu": 1
+            }
+          },
+          "partition": "13_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 1
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.sigmoid": 1
+            }
+          },
+          "partition": "14_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 1
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 1.0000000000000002
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "1_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 52,
+            "unreported": 94
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 0.9999999999999999
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 5,
+              "ios18.concat": 4,
+              "ios18.conv": 4,
+              "ios18.conv_transpose": 1,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.relu": 2,
+              "ios18.reshape": 12,
+              "ios18.slice_by_index": 9,
+              "ios18.softmax": 1,
+              "ios18.transpose": 7
+            }
+          },
+          "partition": "2_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 63,
+            "unreported": 135
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 1.0000000000000002
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "3_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 52,
+            "unreported": 94
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 0.9999999999999999
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "4_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 52,
+            "unreported": 94
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 1.0000000000000004
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 5,
+              "ios18.concat": 4,
+              "ios18.conv": 4,
+              "ios18.conv_transpose": 1,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.relu": 2,
+              "ios18.reshape": 12,
+              "ios18.slice_by_index": 9,
+              "ios18.softmax": 1,
+              "ios18.transpose": 7
+            }
+          },
+          "partition": "5_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 63,
+            "unreported": 135
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 0.9999999999999998
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "6_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 52,
+            "unreported": 94
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 1.0000000000000002
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "7_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 52,
+            "unreported": 94
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 1.0000000000000002
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 5,
+              "ios18.concat": 4,
+              "ios18.conv": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.relu": 2,
+              "ios18.reshape": 12,
+              "ios18.slice_by_index": 9,
+              "ios18.softmax": 1,
+              "ios18.transpose": 7
+            }
+          },
+          "partition": "8_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 62,
+            "unreported": 128
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 1.0000000000000002
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "9_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 52,
+            "unreported": 94
+          }
+        }
+      ]
+    },
+    "cpu-gpu": {
+      "counts": {
+        "GPU": 647,
+        "unreported": 1335,
+        "CPU": 22
+      },
+      "partitions": [
+        {
+          "estimated_cost_weight": {
+            "GPU": 1.0000000000000002
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.concat": 1,
+              "ios18.conv": 1,
+              "ios18.layer_norm": 1,
+              "ios18.linear": 2,
+              "ios18.matmul": 1,
+              "ios18.mul": 2,
+              "ios18.reshape": 6,
+              "ios18.slice_by_index": 8,
+              "ios18.transpose": 5
+            }
+          },
+          "partition": "0_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 27,
+            "unreported": 73
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 0.9999999999999998
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "10_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 52,
+            "unreported": 94
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 0.0566841666492372,
+            "GPU": 0.9433158333507625
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios16.resize_bilinear": 4,
+              "ios18.relu": 1
+            },
+            "GPU": {
+              "ios16.reduce_mean": 1,
+              "ios16.upsample_bilinear": 1,
+              "ios18.add": 11,
+              "ios18.concat": 4,
+              "ios18.conv": 17,
+              "ios18.conv_transpose": 1,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 1,
+              "ios18.linear": 3,
+              "ios18.matmul": 2,
+              "ios18.mul": 5,
+              "ios18.relu": 9,
+              "ios18.reshape": 7,
+              "ios18.slice_by_index": 1,
+              "ios18.softmax": 1,
+              "ios18.transpose": 3
+            }
+          },
+          "partition": "11_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 5,
+            "GPU": 68,
+            "unreported": 183
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.gather": 3,
+              "ios18.linear": 2,
+              "ios18.reduce_argmax": 1,
+              "ios18.relu": 1,
+              "ios18.reshape": 5,
+              "ios18.squeeze": 3
+            }
+          },
+          "partition": "12_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 15,
+            "unreported": 23
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.relu": 1
+            }
+          },
+          "partition": "13_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 1
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.sigmoid": 1
+            }
+          },
+          "partition": "14_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 1
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 0.9999999999999997
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "1_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 52,
+            "unreported": 94
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 0.9999999999999994
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 5,
+              "ios18.concat": 4,
+              "ios18.conv": 4,
+              "ios18.conv_transpose": 1,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.relu": 2,
+              "ios18.reshape": 12,
+              "ios18.slice_by_index": 9,
+              "ios18.softmax": 1,
+              "ios18.transpose": 7
+            }
+          },
+          "partition": "2_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 63,
+            "unreported": 135
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 1.0000000000000002
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "3_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 52,
+            "unreported": 94
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 0.9999999999999999
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "4_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 52,
+            "unreported": 94
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 1.0000000000000004
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 5,
+              "ios18.concat": 4,
+              "ios18.conv": 4,
+              "ios18.conv_transpose": 1,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.relu": 2,
+              "ios18.reshape": 12,
+              "ios18.slice_by_index": 9,
+              "ios18.softmax": 1,
+              "ios18.transpose": 7
+            }
+          },
+          "partition": "5_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 63,
+            "unreported": 135
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 0.9999999999999998
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "6_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 52,
+            "unreported": 94
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 0.9999999999999999
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "7_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 52,
+            "unreported": 94
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 1.0000000000000002
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 5,
+              "ios18.concat": 4,
+              "ios18.conv": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.relu": 2,
+              "ios18.reshape": 12,
+              "ios18.slice_by_index": 9,
+              "ios18.softmax": 1,
+              "ios18.transpose": 7
+            }
+          },
+          "partition": "8_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 62,
+            "unreported": 128
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "GPU": 1.0000000000000002
+          },
+          "operator_counts": {
+            "GPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "9_dynamic_mlprogram",
+          "preferred_counts": {
+            "GPU": 52,
+            "unreported": 94
+          }
+        }
+      ]
+    },
+    "cpu-ane": {
+      "counts": {
+        "CPU": 669,
+        "unreported": 1335
+      },
+      "partitions": [
+        {
+          "estimated_cost_weight": {
+            "CPU": 1.0000000000000002
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.concat": 1,
+              "ios18.conv": 1,
+              "ios18.layer_norm": 1,
+              "ios18.linear": 2,
+              "ios18.matmul": 1,
+              "ios18.mul": 2,
+              "ios18.reshape": 6,
+              "ios18.slice_by_index": 8,
+              "ios18.transpose": 5
+            }
+          },
+          "partition": "0_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 27,
+            "unreported": 73
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1.0000000000000004
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "10_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 52,
+            "unreported": 94
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios16.reduce_mean": 1,
+              "ios16.resize_bilinear": 4,
+              "ios16.upsample_bilinear": 1,
+              "ios18.add": 11,
+              "ios18.concat": 4,
+              "ios18.conv": 17,
+              "ios18.conv_transpose": 1,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 1,
+              "ios18.linear": 3,
+              "ios18.matmul": 2,
+              "ios18.mul": 5,
+              "ios18.relu": 10,
+              "ios18.reshape": 7,
+              "ios18.slice_by_index": 1,
+              "ios18.softmax": 1,
+              "ios18.transpose": 3
+            }
+          },
+          "partition": "11_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 73,
+            "unreported": 183
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1.0000000000000002
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.gather": 3,
+              "ios18.linear": 2,
+              "ios18.reduce_argmax": 1,
+              "ios18.relu": 1,
+              "ios18.reshape": 5,
+              "ios18.squeeze": 3
+            }
+          },
+          "partition": "12_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 15,
+            "unreported": 23
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.relu": 1
+            }
+          },
+          "partition": "13_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 1
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.sigmoid": 1
+            }
+          },
+          "partition": "14_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 1
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "1_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 52,
+            "unreported": 94
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 0.9999999999999997
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.add": 5,
+              "ios18.concat": 4,
+              "ios18.conv": 4,
+              "ios18.conv_transpose": 1,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.relu": 2,
+              "ios18.reshape": 12,
+              "ios18.slice_by_index": 9,
+              "ios18.softmax": 1,
+              "ios18.transpose": 7
+            }
+          },
+          "partition": "2_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 63,
+            "unreported": 135
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1.0000000000000004
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "3_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 52,
+            "unreported": 94
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1.0000000000000004
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "4_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 52,
+            "unreported": 94
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1.0000000000000004
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.add": 5,
+              "ios18.concat": 4,
+              "ios18.conv": 4,
+              "ios18.conv_transpose": 1,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.relu": 2,
+              "ios18.reshape": 12,
+              "ios18.slice_by_index": 9,
+              "ios18.softmax": 1,
+              "ios18.transpose": 7
+            }
+          },
+          "partition": "5_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 63,
+            "unreported": 135
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1.0000000000000002
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "6_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 52,
+            "unreported": 94
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1.0000000000000004
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "7_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 52,
+            "unreported": 94
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1.0000000000000004
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.add": 5,
+              "ios18.concat": 4,
+              "ios18.conv": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.relu": 2,
+              "ios18.reshape": 12,
+              "ios18.slice_by_index": 9,
+              "ios18.softmax": 1,
+              "ios18.transpose": 7
+            }
+          },
+          "partition": "8_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 62,
+            "unreported": 128
+          }
+        },
+        {
+          "estimated_cost_weight": {
+            "CPU": 1.0000000000000007
+          },
+          "operator_counts": {
+            "CPU": {
+              "ios18.add": 4,
+              "ios18.concat": 4,
+              "ios18.gelu": 1,
+              "ios18.layer_norm": 2,
+              "ios18.linear": 5,
+              "ios18.matmul": 3,
+              "ios18.mul": 7,
+              "ios18.reshape": 11,
+              "ios18.slice_by_index": 8,
+              "ios18.softmax": 1,
+              "ios18.transpose": 6
+            }
+          },
+          "partition": "9_dynamic_mlprogram",
+          "preferred_counts": {
+            "CPU": 52,
+            "unreported": 94
+          }
+        }
+      ]
+    }
+  }
+}

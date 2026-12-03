@@ -2,20 +2,7 @@
 
 All notable changes to AlphaCut-maxxing are documented here. Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
-
-### Changed
-
-- Updated the default pinned `StudioYebisu-ship-it/AlphaCut-maxxing-ONNX` auto-download mirror (`ben3-1024.onnx`, `431,653,403` bytes) to the CoreML-compatible `selected-v2` export.
-
-### Fixed
-
-- The selected-mask-head export now reshapes each gathered head weight and bias to its per-head shape, so the CoreML EP no longer fails the final `Conv` with `X num_dims does not match W num_dims` on macOS. The graph's `COREML_CACHE_KEY` changes with it, so CoreML programs compiled from the earlier graph are not reused. Existing `ben3-*.onnx` exports must be removed and re-exported with `tools/prepare-model.sh` / `tools/prepare-model.ps1` to pick up the fix.
-- `--backend cpu` and the CPU session that `--backend auto` falls back to now set ONNX Runtime's automatic device policy to `PreferCPU`. On macOS they previously ran most of the graph as automatically registered CoreML partitions (74 per image), which peaked at about 27 GB per process and made `tools/check_parity.py` reject the CPU trace.
-- `settings.rs` now calls `sync_all()` before atomically replacing `settings.json` (#7).
-- `build.rs` now sorts Windows SDK version directories by parsed numeric version components instead of lexicographic path order (#8).
-
-## [0.1.0]
+## [0.1.0] - 2026-12-03
 
 Initial open-source release shipped as `alphacut` (CLI), `alphacut-desktop` (GUI) and `AlphaCut-maxxing.app`, configured via `ALPHACUT_MODEL`, `ALPHACUT_ORT` and `ALPHACUT_COREML_CACHE` (legacy `BEN3_*` fallbacks supported).
 
@@ -31,6 +18,13 @@ Initial open-source release shipped as `alphacut` (CLI), `alphacut-desktop` (GUI
 - First-class Linux packaging with MIT ONNX Runtime 1.31.1 CPU libraries (`libonnxruntime.so` and `libonnxruntime_providers_shared.so`) staged by `tools/install-runtime-linux.sh` and bundled into `alphacut-maxxing-linux-x64.tar.gz` (plus `.sha256`) by `tools/package-linux.sh`.
 - macOS 14+ `AlphaCut-maxxing.app` bundle matching the pinned ONNX Runtime 1.31.1 arm64 dylib (`minos 14.0.0`).
 - One-command model export (`tools/prepare-model.ps1` / `tools/prepare-model.sh`) with checksum-verified pinned downloads and the `ben3-mlx` selected-mask-head graph optimization (`ben3-1024.onnx`).
-- Unauthenticated SHA-256-verified auto-download of the pinned `ben3-1024.onnx` model from `StudioYebisu-ship-it/AlphaCut-maxxing-ONNX` via `alphacut download-model`, first-run `alphacut cut` (unless `--no-download`) and `alphacut-desktop`, staging `BEN3-MIT.txt` and `DINOv3.md` beside the model.
+- Unauthenticated SHA-256-verified auto-download of the pinned CoreML-compatible `selected-v2` export (`ben3-1024.onnx`, `431,653,403` bytes) from `StudioYebisu-ship-it/AlphaCut-maxxing-ONNX` via `alphacut download-model`, first-run `alphacut cut` (unless `--no-download`) and `alphacut-desktop`, staging `BEN3-MIT.txt` and `DINOv3.md` beside the model.
 - Brand and showcase assets in `assets/` (`banner.png`, `logo.png`, `icon.png`, `icon-256.png`, `icon-64.png`, `icon.ico` via `build.rs` + `app.rc`, `icon.icns`, `demo-wipe.gif` and `showcase-3subjects.png`).
-- English and Japanese docs (`README.md`, `README.ja.md`) with prebuilt quick starts for Windows, macOS and Linux, pinned upstream credits and consolidated `licenses/THIRD-PARTY-NOTICES.md` shipped in all release archives.
+- English and Japanese docs (`README.md`, `README.ja.md`), contributor acknowledgements (`CONTRIBUTORS.md`), prebuilt quick starts for Windows, macOS and Linux, pinned upstream credits and consolidated `licenses/THIRD-PARTY-NOTICES.md` shipped in all release archives.
+
+### Fixed
+
+- The selected-mask-head export now reshapes each gathered head weight and bias to its per-head shape, so the CoreML EP no longer fails the final `Conv` with `X num_dims does not match W num_dims` on macOS (#3, #5). The graph's `COREML_CACHE_KEY` changes with it, so CoreML programs compiled from the earlier graph are not reused. Existing `ben3-*.onnx` exports must be removed and re-exported with `tools/prepare-model.sh` / `tools/prepare-model.ps1` to pick up the fix.
+- `--backend cpu` and the CPU session that `--backend auto` falls back to now set ONNX Runtime's automatic device policy to `PreferCPU`, preventing macOS CPU runs from registering 74 CoreML partitions per image and spiking memory to ~27 GB (#4, #6).
+- `settings.rs` now calls `sync_all()` before atomically replacing `settings.json` (#7).
+- `build.rs` now sorts Windows SDK version directories by parsed numeric version components instead of lexicographic path order (#8).
